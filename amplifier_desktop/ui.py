@@ -240,6 +240,7 @@ class Amplifier(Gtk.Application):
         self._external = external or (lambda uri: Gio.AppInfo.launch_default_for_uri(uri, None))
         self.workspaces = []
         self.sessions = {}
+        self.forgetting = set()
         self.computers_window = None
         self.local_managed = False
         self.local_ready = False
@@ -337,6 +338,9 @@ class Amplifier(Gtk.Application):
         return self.sessions[connection.id]
 
     def open_connection(self, ident, *, new=False, url=None):
+        if ident in self.forgetting:
+            self.error("This computer is being forgotten. Wait for that to finish.")
+            return
         connection = self.registry.items[ident]
         if connection.local and not self.local_ready:
             self.open_local(new=new, url=url)
@@ -534,23 +538,37 @@ class Amplifier(Gtk.Application):
                        lambda values: self.registry.rename(ident, values[0]))
 
     def forget_computer(self, ident):
+        if ident in self.forgetting:
+            return
         if any(w.connection.id == ident for w in self.workspaces):
             self.error("Close this computer's windows first so unfinished input can be kept or sent.")
             return
         def answer(yes):
             if not yes:
                 return
+            if ident not in self.registry.items:
+                return
+            if any(w.connection.id == ident for w in self.workspaces):
+                self.error("This computer was opened again. Close its windows before forgetting it.")
+                return
             connection = self.registry.items[ident]
+            if connection.local and self.local_busy:
+                self.error("The local service command is still running. Let it finish first.")
+                return
+            self.forgetting.add(ident)
             session = self.network_session(connection)
             manager = session.get_website_data_manager()
             def cleared(owner, result):
                 try:
-                    owner.clear_finish(result)
-                except GLib.Error:
+                    if not owner.clear_finish(result):
+                        raise ValueError("Website data was not cleared")
+                except (GLib.Error, ValueError):
+                    self.forgetting.discard(ident)
                     self.error("The computer's saved sign-in could not be removed. It is still listed.")
                     return
                 self.registry.forget(ident)
                 self.sessions.pop(ident, None)
+                self.forgetting.discard(ident)
                 self.rebuild_computers()
             manager.clear(WebKit.WebsiteDataTypes.ALL, 0, None, cleared)
         choose(self.computers_window, "Forget this computer?",

@@ -12,8 +12,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Ubuntu engine and fixture tools
         run: |
+          # The EC2 mirror stalled the original hosted run before app effects.
+          # Use Ubuntu's signed public archive on this disposable runner only.
+          if test -f /etc/apt/sources.list.d/ubuntu.sources; then
+            sudo sed -i -E 's#https?://[a-z0-9.-]+\.ec2\.archive\.ubuntu\.com/ubuntu#https://archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources
+          fi
           sudo apt-get update -qq
-          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 xvfb xauth dbus-x11 xdotool openssl desktop-file-utils apparmor at-spi2-core
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 install -y python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 xvfb xauth dbus-x11 xdotool openssl desktop-file-utils apparmor at-spi2-core
       - name: Unit owners
         run: /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py' -v
       - name: Package and desktop entry

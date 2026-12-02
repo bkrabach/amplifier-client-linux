@@ -36,3 +36,6 @@ separate allowance, so its engine pass did not prove clean installation. The
 package now provides only Amplifier's own profile. Clean hosted installation,
 normal entry/profile inheritance, the unchanged native suite and package removal
 are checked explicitly; their CI result remains distinct from real desktop use.
+The next hosted run timed out downloading Ubuntu dependencies from its EC2 mirror,
+before package or application effects. CI now selects Ubuntu's official HTTPS
+archive for that mirror while retaining normal repository signature checks.

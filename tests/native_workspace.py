@@ -376,6 +376,36 @@ class NativeWorkspaceTest(unittest.TestCase):
             self.app.registry.preferred = old_preferred
             self.app.local_managed = self.app.local_ready = True
 
+    def test_forget_rechecks_reopened_window_and_fences_inflight_clear(self):
+        original = self.window()
+        ident = original.connection.id
+        original.close()
+        answers = []
+        with patch("amplifier_desktop.ui.choose", side_effect=lambda _p, _t, _d, _a, answer: answers.append(answer)):
+            self.app.forget_computer(ident)
+        reopened = self.window(original.connection)
+        with patch.object(self.app, "error") as error, patch.object(self.app, "network_session") as session:
+            answers[0](True)
+        error.assert_called_once()
+        session.assert_not_called()
+        self.assertIn(ident, self.app.registry.items)
+        reopened.close()
+        manager = Mock()
+        manager.clear_finish.return_value = True
+        with patch("amplifier_desktop.ui.choose", side_effect=lambda _p, _t, _d, _a, answer: answer(True)), \
+                patch.object(self.app, "network_session") as session:
+            session.return_value.get_website_data_manager.return_value = manager
+            self.app.forget_computer(ident)
+        self.assertIn(ident, self.app.forgetting)
+        before = len(self.app.workspaces)
+        with patch.object(self.app, "error") as error:
+            self.app.open_connection(ident)
+        error.assert_called_once()
+        self.assertEqual(len(self.app.workspaces), before)
+        manager.clear.call_args.args[-1](manager, None)
+        self.assertNotIn(ident, self.app.registry.items)
+        self.assertNotIn(ident, self.app.forgetting)
+
 
 if __name__ == "__main__":
     unittest.main()
