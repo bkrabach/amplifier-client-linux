@@ -30,6 +30,7 @@ repo; [implementation status](docs/validation.md) does not redefine them.
    service files. Neither replaces the other's files. Headless and WSL service
    installations require no Linux desktop shell.
 
-The first source preview implements workspace/registry/lifecycle adapters. Tray,
-notification routing, Tempo, native startup preferences and protected capture
-are delivery gaps, not silently waived promises.
+The source implements the workspace, verified local setup, registry, lifecycle,
+tray and native startup adapters. Integrated installer delivery, native certificate
+setup, notification routing, Tempo and protected capture still require qualification;
+they are not silently waived promises.

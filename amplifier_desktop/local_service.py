@@ -20,6 +20,18 @@ class LocalService:
         self._lock = threading.Lock()
         self._pending = None
         self.managed = False
+        self.expected_binding = None
+
+    @staticmethod
+    def binding(value):
+        """Identity from the installed owner's authenticated observation, not a URL."""
+        network = value["network"]
+        result = {key: value.get(key) for key in ("root", "launcher", "home")}
+        result.update(origin=network["origin"], caFingerprint=network.get("caFingerprint", ""))
+        from .connections import Connection
+        Connection.create("This computer", result["origin"], local=True,
+                          retained_local_http=network.get("mode") == "retained-loopback-http", binding=result)
+        return result
 
     def available(self) -> bool:
         return self.launcher.is_file()
@@ -66,6 +78,9 @@ class LocalService:
         url = origin(network.get("origin", ""),
                      local_http=network.get("mode") == "retained-loopback-http")
         value["network"] = {**network, "origin": url}
+        binding = self.binding(value)
+        if self.expected_binding is not None and self.expected_binding != binding:
+            raise ValueError("The local installation changed. Its saved connection and sign-in were kept; use Computers to reconnect deliberately.")
         return value
 
     def observe(self):

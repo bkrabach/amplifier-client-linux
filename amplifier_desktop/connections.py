@@ -58,16 +58,28 @@ class Connection:
     name: str
     origin: str
     local: bool = False
+    binding: dict | None = None
 
     @classmethod
     def create(cls, name: str, address: str, *, local: bool = False,
-               retained_local_http: bool = False) -> "Connection":
+               retained_local_http: bool = False, binding=None) -> "Connection":
         if not isinstance(name, str) or type(local) is not bool:
             raise ValueError("Give this computer a short name.")
         name = name.strip()
         if not 1 <= len(name) <= 120 or any(ord(c) < 32 for c in name):
             raise ValueError("Give this computer a short name.")
-        return cls(uuid.uuid4().hex, name, origin(address, local_http=local and retained_local_http), local)
+        address = origin(address, local_http=local and retained_local_http)
+        if binding is not None:
+            if (not local or not isinstance(binding, dict)
+                    or set(binding) != {"root", "launcher", "home", "origin", "caFingerprint"}
+                    or binding["origin"] != address
+                    or any(not isinstance(binding[k], str) or not Path(binding[k]).is_absolute()
+                           for k in ("root", "launcher", "home"))
+                    or Path(binding["launcher"]) != Path(binding["root"]) / "bin/amplifier-unified"
+                    or any(any(ord(c) < 32 for c in binding[k]) for k in ("root", "launcher", "home"))
+                    or not isinstance(binding["caFingerprint"], str)):
+                raise ValueError("The saved local installation binding is invalid.")
+        return cls(uuid.uuid4().hex, name, address, local, binding)
 
     def owns(self, url: str) -> bool:
         try:
@@ -112,7 +124,7 @@ class Connections:
                 try:
                     item = Connection(**row)
                     checked = Connection.create(item.name, item.origin, local=item.local,
-                                                retained_local_http=item.local)
+                                                retained_local_http=item.local, binding=item.binding)
                     valid = (uuid.UUID(hex=item.id).hex == item.id and item.id not in self.items
                              and checked.origin == item.origin and checked.name == item.name)
                 except (TypeError, ValueError, AttributeError):
@@ -154,7 +166,7 @@ class Connections:
         current = self.items[ident]
         checked = Connection.create(name, current.origin, local=current.local,
                                     retained_local_http=current.local)
-        self.items[ident] = Connection(ident, checked.name, current.origin, current.local)
+        self.items[ident] = Connection(ident, checked.name, current.origin, current.local, current.binding)
         self.save()
 
     def forget(self, ident: str):
