@@ -47,7 +47,8 @@ class WindowHeader:
         menu.append_section(None, zoom)
         menu.append("Quit Amplifier…", "app.quit")
         self.fallback.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu))
-        # Keep a CSD titlebar installed. Hiding its child removes the entire row.
+        # Keep a CSD titlebar installed; hide the container as well as its child.
+        # GTK otherwise reserves the titlebar's themed minimum height.
         self.titlebar = Gtk.Box()
         self.titlebar.append(self.fallback)
         self.fallback.set_hexpand(True)
@@ -153,6 +154,7 @@ class WindowHeader:
     def set_integrated(self, active):
         self.integrated = active
         self.fallback.set_visible(not active)
+        self.titlebar.set_visible(not active)
         for c in self.controls:
             c.set_visible(active and not self.window.is_fullscreen())
 
@@ -208,6 +210,15 @@ class WindowHeader:
                 return  # Retired geometry/document cannot change the current window.
             message = envelope.get("message")
             scale = page.view.get_zoom_level()
+            # A remapped WebView can send its preceding allocation once before
+            # the resize event. Keep the current binding for that event's layout;
+            # stale geometry grants neither dragging nor another native action.
+            size = wire.viewport(message.get("viewport")) if isinstance(message, dict) and message.get("type") == "layout" else None
+            if (size and any(abs(actual - expected) > 2 for actual, expected in
+                             zip(size, (page.view.get_width()/scale, page.view.get_height()/scale)))
+                    and wire.validate(message, self.state, *size)):
+                self.regions = []
+                return
             if not wire.validate(message, self.state, page.view.get_width()/scale, page.view.get_height()/scale):
                 raise ValueError()
         except (ValueError, TypeError, AttributeError):

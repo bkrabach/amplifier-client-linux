@@ -24,6 +24,13 @@ def rectangle(value, width, height):
             and min(w, h) > 0 and x + w <= width + 1 and y + h <= height + 1)
 
 
+def viewport(value):
+    if not isinstance(value, dict) or set(value) != {"width", "height"}:
+        return None
+    size = value["width"], value["height"]
+    return size if all(number(n) and n > 0 for n in size) else None
+
+
 def validate(message, state, width, height):
     """Validate only the current main document's presentation request."""
     if not isinstance(message, dict) or not state:
@@ -38,11 +45,8 @@ def validate(message, state, width, height):
     if message.get("type") != "layout" or set(message) != {
             "version", "type", "revision", "viewport", "dragRegions", "background"}:
         return False
-    viewport = message["viewport"]
-    if not isinstance(viewport, dict) or set(viewport) != {"width", "height"}:
-        return False
-    if not all(number(viewport[k]) and viewport[k] > 0 and abs(viewport[k] - expected) <= 2
-               for k, expected in (("width", width), ("height", height))):
+    size = viewport(message["viewport"])
+    if size is None or any(abs(actual - expected) > 2 for actual, expected in zip(size, (width, height))):
         return False
     background = message["background"]
     if background is not None and (not isinstance(background, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", background)):

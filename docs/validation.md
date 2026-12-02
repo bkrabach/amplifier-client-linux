@@ -73,3 +73,17 @@ complete run passed: the clipboard fixture remains intermittent, not repaired by
 this change. Hosted Ubuntu and the paired production web-header results remain
 separate from these local adapter checks. No installed service, trust, account or
 model was changed.
+
+The actual production web-header pairing exposed two additional defects: GTK
+reserved 46 pixels for a hidden titlebar container, and a retained page could
+send its old viewport before its resize event. The container now hides with its
+child; a well-formed stale layout clears dragging and waits for fresh geometry
+without losing the document binding. Invalid input still restores the native
+fallback. The paired check covers normal and 200% layout, keyboard menu opening,
+retained drafts/cookies and older-page fallback.
+
+Under Xvfb, the default graphics renderer did not paint the overlaid buttons
+after WebKit repainted at 200%. The explicit software-renderer fixture paints
+them correctly. That is scoped test evidence, not a product graphics override;
+the ordinary physical-desktop compositor path remains to be qualified before
+calling the Ubuntu visual behavior released.
