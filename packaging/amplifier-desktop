@@ -1,0 +1,8 @@
+#!/usr/bin/python3 -I
+"""The distribution owns this source directory; ignore caller Python settings."""
+import sys
+
+sys.path.insert(0, "/usr/lib/amplifier-desktop")
+from amplifier_desktop.ui import main
+
+raise SystemExit(main())

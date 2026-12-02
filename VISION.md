@@ -1,0 +1,35 @@
+# Amplifier Ubuntu client
+
+Make Amplifier an ordinary app: open it from Applications, work in native windows,
+and return without reconstructing a browser setup. Keep the host-served web client
+as the workspace owner and the installed service as the execution owner.
+
+This platform extends the common
+[Amplifier product direction](https://github.com/microsoft/amplifier/tree/main/docs/product)
+and its lifecycle, connections and delivery contracts. Their promises govern this
+repo; [implementation status](docs/validation.md) does not redefine them.
+
+## Ubuntu commitments
+
+1. Target Ubuntu 24.04 LTS on x86-64 and ARM64, with actual acceptance reported
+   separately. Use supported system GTK4/WebKit6 packages and an ordinary desktop entry.
+2. Keep one per-user saved-computer registry. Each window and web session remains
+   bound to its registration. Remote-only use requires no local service.
+3. Show the existing web workspace. Add no copied chat UI, execution runtime,
+   arbitrary native JavaScript bridge or credential transfer between browsers.
+4. Start, Stop and Restart use the installation's canonical launcher and observed
+   results. Closing windows doesn't stop work. Explicit Quit confirms before
+   stopping the local installation this app manages. Never control remote or
+   separately selected services through those commands.
+5. New local installations enable service startup at sign-in; existing choices
+   remain unchanged. Tempo starts hidden. Unsupported preferences must not
+   pretend to configure another owner.
+6. Keep normal TLS and sign-in. Native file/clipboard permissions apply to the
+   requesting window. Offer the default browser for unsupported engine features.
+7. APT owns the desktop package and system engine. The service's updater owns
+   service files. Neither replaces the other's files. Headless and WSL service
+   installations require no Linux desktop shell.
+
+The first source preview implements workspace/registry/lifecycle adapters. Tray,
+notification routing, Tempo, native startup preferences and protected capture
+are delivery gaps, not silently waived promises.

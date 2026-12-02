@@ -1,0 +1,31 @@
+# Current acceptance
+
+This is a source preview. No production installer or device update has been
+released by this repo.
+
+| Surface | Evidence / remaining work |
+| --- | --- |
+| Ubuntu ARM64 | Actual GTK4.14/WebKit6 engine 2.52.6 on Ubuntu 24.04.5, under Xvfb |
+| Unit owners | Origin/identity/privacy/registry preservation and lifecycle binding/uncertain-outcome checks |
+| Workspace | Real HTML form sign-in, streamed response chunks, separate sign-ins, two-process cookie persistence, independent windows and draft-preserving reopen |
+| Input/files | Actual file-input upload and clipboard read from native input; download/save/cancel, native keyboard zoom to 200% and reset; fixture-controlled chooser decisions |
+| TLS/navigation | Real self-signed endpoint refused; automatic external navigation blocked, exact default-browser URL retained |
+| Package | `.deb` composition, root-owned file inventory, system dependencies, desktop entry and source-hash receipt; no host installation |
+| Ubuntu x86-64 | CI uses the same Ubuntu stack; its result is separate from local ARM evidence |
+| Real Amplifier | Installed local/remote login, real model/chat, auth refresh, reconnect and long-lived service work still need actual desktop acceptance |
+| Desktop accessibility | Native GTK controls and host web semantics exist; screen-reader journey not yet qualified |
+| Capture/notifications | Camera/mic prompt adapter exists; actual media, screen capture/portal and native notification routing unqualified |
+| Tray/Tempo/preferences | Pending. Tempo defaults hidden; this preview does not change service startup preferences |
+| WSL | No duplicate Linux desktop promised; use the Windows viewer for the WSL service |
+
+The fixture's loopback HTTP server is test data, not a remote-HTTP product option.
+Test-controlled picker/clipboard consent proves the engine/adapter path, not an
+actual person's consent or full portal integration. Current HTTPS evidence proves
+refusal of untrusted certificates, not a real certificate-import journey.
+
+Initial native test development exposed a gesture assumption: WebKit evaluator
+calls can count as gestures, so the navigation case now uses a page's own timed
+redirect. A clipboard run also returned a denial before a later diagnostic pass;
+the fixture now waits for actual clipboard ownership and document focus before
+its native click. Original results remain retained; this is not a general
+screen-capture or browser-feature parity claim.

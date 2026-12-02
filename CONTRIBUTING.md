@@ -1,0 +1,34 @@
+# Build and check
+
+The app uses Ubuntu 24.04's Python, GTK4 and WebKit6; there are no pip dependencies.
+
+```sh
+sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0
+python3 -m amplifier_desktop
+```
+
+For tests and packaging:
+
+```sh
+sudo apt install xvfb xauth dbus-x11 xdotool openssl desktop-file-utils
+/usr/bin/python3 -m unittest discover -s tests -p 'test_*.py' -v
+xvfb-run -a dbus-run-session -- /usr/bin/python3 -m unittest discover -s tests -p native_workspace.py -v
+desktop-file-validate packaging/io.github.bkrabach.Amplifier.desktop
+/usr/bin/python3 scripts/package.py
+/usr/bin/python3 scripts/check_package.py dist
+```
+
+Use the system Python for native checks so its GI packages are available. The
+native suite starts only temporary loopback servers and isolated Xvfb/D-Bus
+sessions. It never uses an installed Amplifier service, changes trust, or calls a
+model. File/clipboard chooser answers are controlled fixture inputs. A real
+desktop acceptance remains separate.
+
+Package construction uses temporary staging and removes it afterward. It refuses
+to overwrite an existing package; use a different output directory for changed
+source. `dist/package.json` records the package hash and included source hashes.
+Building or inspecting a package does not install it.
+
+Keep changes in the owners described by [the architecture](docs/architecture.md).
+Explain the observable change, affected checks and remaining limitations in PRs.
+Do not solicit a review unless specifically asked. Follow [AGENTS.md](AGENTS.md).

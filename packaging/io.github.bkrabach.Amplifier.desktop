@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Amplifier
+Comment=Work with your Amplifier computers
+Exec=amplifier-desktop
+Icon=io.github.bkrabach.Amplifier
+Terminal=false
+Categories=Office;
+StartupNotify=true
+StartupWMClass=io.github.bkrabach.Amplifier
+Actions=NewWindow;Computers;
+
+[Desktop Action NewWindow]
+Name=New window
+Exec=amplifier-desktop --new-window
+
+[Desktop Action Computers]
+Name=Computers
+Exec=amplifier-desktop --computers

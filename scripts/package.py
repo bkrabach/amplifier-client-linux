@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+"""Compose a small Debian package using Ubuntu's system GTK/WebKit dependencies."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import tomllib
+
+
+def build(destination: Path):
+    source = Path(__file__).resolve().parents[1]
+    version = tomllib.loads((source / "pyproject.toml").read_text())["project"]["version"]
+    destination.mkdir(parents=True, exist_ok=True)
+    result = destination / f"amplifier-desktop_{version}_all.deb"
+    if result.exists():
+        raise ValueError("The package already exists. Keep it or select a new output folder.")
+    with tempfile.TemporaryDirectory(prefix="amplifier-desktop-package-") as temporary:
+        root = Path(temporary)
+        files = [(p, Path("usr/lib/amplifier-desktop/amplifier_desktop") / p.name)
+                 for p in sorted((source / "amplifier_desktop").glob("*.py"))]
+        files += [(source / "packaging/amplifier-desktop", Path("usr/bin/amplifier-desktop")),
+                  (source / "packaging/io.github.bkrabach.Amplifier.desktop",
+                   Path("usr/share/applications/io.github.bkrabach.Amplifier.desktop")),
+                  (source / "assets/amplifier-icon-256.png",
+                   Path("usr/share/icons/hicolor/256x256/apps/io.github.bkrabach.Amplifier.png")),
+                  (source / "LICENSE", Path("usr/share/doc/amplifier-desktop/copyright")),
+                  (source / "assets/LICENSE", Path("usr/share/doc/amplifier-desktop/branding-license")),
+                  (source / "assets/origin.json", Path("usr/share/doc/amplifier-desktop/branding-origin.json"))]
+        for original, target in files:
+            target = root / target
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(original, target)
+            target.chmod(0o755 if target == root / "usr/bin/amplifier-desktop" else 0o644)
+        for folder in [root, *(p for p in root.rglob("*") if p.is_dir())]:
+            folder.chmod(0o755)
+        control = root / "DEBIAN"
+        control.mkdir(mode=0o755)
+        control.chmod(0o755)
+        (control / "control").write_text(
+            f"Package: amplifier-desktop\nVersion: {version}\nArchitecture: all\n"
+            "Maintainer: Amplifier contributors <noreply@github.com>\n"
+            "Section: utils\nPriority: optional\n"
+            "Depends: python3 (>= 3.12), python3-gi, gir1.2-gtk-4.0 (>= 4.10), gir1.2-webkit-6.0\n"
+            "Homepage: https://github.com/bkrabach/amplifier-client-linux\n"
+            "Description: Amplifier's Ubuntu desktop workspace\n"
+            " Native windows for local and remote Amplifier computers, using the system WebKit engine.\n")
+        (control / "control").chmod(0o644)
+        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(result)], check=True)
+        receipt = {"version": version, "file": result.name, "bytes": result.stat().st_size,
+                   "sha256": hashlib.sha256(result.read_bytes()).hexdigest(),
+                   "kind": "unreleased-source-preview", "architecture": "all",
+                   "sourceFiles": {str(target): hashlib.sha256(original.read_bytes()).hexdigest()
+                                   for original, target in files}}
+        (destination / "package.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=Path("dist"))
+    args = parser.parse_args()
+    print(build(args.output.resolve()))
