@@ -4,6 +4,9 @@
 | --- | --- |
 | `connections.py` | One private registry, stable registration IDs, origin validation, names and preferences |
 | `local_service.py` | Existing default local installation's launcher, authenticated observation and lifecycle outcomes |
+| `setup.py` | Invoke the installed online setup owner and present its durable result |
+| `startup.py` | Native app's per-user XDG background entry; preserve an existing choice |
+| `tray.py` | Same-process Gio StatusNotifierItem and menu; no separate service manager |
 | `ui.py` | GTK windows, per-registration WebKit session, native dialogs and browser handoff |
 | Host's web client | Sign-in, chat, settings, streaming, navigation and accepted work |
 | Ubuntu/APT | Desktop package, Python, GTK, WebKit and security updates |
@@ -16,13 +19,23 @@ not identity, and a saved address does not prove a host or account identity befo
 normal TLS and sign-in. The preview does not offer address editing that could
 silently repoint a saved sign-in.
 
-Only the built-in **Open this computer** path uses the managed installation at
-`~/.local/share/amplifier-unified`. `--consumer-setup-observe` verifies its binding
+**Install Amplifier** invokes the fixed `/usr/bin/amplifier-setup` entry with
+`--yes --json --no-open --native-client`. It retains any additional folder-privacy confirmation;
+unknown results reopen the canonical setup operation instead of replaying effects.
+Setup's existing phase limits and journal own recovery; closing a window keeps
+setup running, and Quit waits for its result.
+
+**Open this computer** uses the managed installation at
+`~/.local/share/amplifier-unified`, or the existing installation returned by setup.
+`--consumer-setup-observe` independently verifies its binding
 and authenticated service health. Its `service start`, `service stop`, and
 `service restart` commands own lifecycle. The adapter never reads control tokens,
 stops a process by PID, registers a service, or interprets remote availability as
 local authority. Existing valid loopback HTTP is accepted only when this owner
 reports `retained-loopback-http`; manually added computers require HTTPS.
+The saved registration binds root, launcher, data home, origin and CA fingerprint.
+A changed binding stops lifecycle effects and keeps the old sign-in and windows.
+The native registry never accepts a remote server's filesystem path as authority.
 
 The current observation has no active-work count. Stop, Restart and managed Quit
 therefore always ask about possible interruption. A command timeout retains the
@@ -38,10 +51,30 @@ windows and clears its WebKit website data, then removes the registration. It
 never deletes or stops remote work.
 
 The Debian package has no service/trust/account postinstall effects. It installs
-the application launcher, source and official icon. The application menu can
-reopen a window after all windows close. The common tray/status and integrated
-service-installer journey are pending; this package must not be advertised as the
-completed combined installer.
+the application launcher, source and official icon. Integrated packaging composes
+this exact package with the existing online bootstrap; the standalone viewer still
+works with remote computers or an existing local installation.
+
+The application menu and native tray reopen the workspace after all windows close.
+The tray uses Gio's existing D-Bus connection; desktops without a tray retain the
+same controls in Computers. A bound local service is passively observed every
+30 seconds, never started by a background launch. Unchanged status does not
+rebuild controls. Local setup enables the native XDG background entry for a fresh
+installation only; an existing disabled or externally managed entry is preserved.
+The visible startup choice controls this native entry, not the service owner's
+separate sign-in preference. Remote-only use creates no local startup entry.
+
+Fresh HTTPS still requires Ubuntu's normal trust setup. The workspace exposes the
+canonical local public-certificate guide after an engine TLS refusal; it never
+accepts an untrusted certificate. **Try again** reloads only that workspace,
+without another setup or service effect. WebKit6 has no per-session CA database
+setter; its certificate-allowance API suppresses later errors for that host and
+certificate. It is not used as a substitute for ordinary handshake validation.
+The explicit native mode leaves launching to the app and retires only the shared
+setup owner's unchanged browser shortcut. Customized entries stay intact.
+Older setup backends reject the explicit native option before installation,
+rather than silently ignore it. Combined package delivery and the real certificate,
+login and model journey remain separate qualification work.
 
 Ubuntu 24.04 restricts unprivileged user namespaces. The package includes the
 [documented per-application AppArmor allowance](https://documentation.ubuntu.com/release-notes/24.04/)

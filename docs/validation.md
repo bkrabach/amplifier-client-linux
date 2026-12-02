@@ -15,13 +15,29 @@ released by this repo.
 | Real Amplifier | Installed local/remote login, real model/chat, auth refresh, reconnect and long-lived service work still need actual desktop acceptance |
 | Desktop accessibility | Native GTK controls and host web semantics exist; screen-reader journey not yet qualified |
 | Capture/notifications | Camera/mic prompt adapter exists; actual media, screen capture/portal and native notification routing unqualified |
-| Tray/Tempo/preferences | Pending. Tempo defaults hidden; this preview does not change service startup preferences |
+| Setup/registration | Real native UI invokes a synthetic installed bootstrap, independently observes its synthetic launcher, saves exact identity and opens the actual WebKit workspace. Stopped/unknown/changed outcomes and Quit protection checked; this is not actual full-service installation |
+| Tray/startup | Actual session D-Bus menu/status/action routing and native fallback controls; XDG entry creation, disabled/foreign choice preservation, remote-only and passive background behavior checked. Real desktop panel/autostart login remains pending |
+| Tempo/preferences | Tempo hidden; service startup remains owned by its installer |
 | WSL | No duplicate Linux desktop promised; use the Windows viewer for the WSL service |
 
 The fixture's loopback HTTP server is test data, not a remote-HTTP product option.
 Test-controlled picker/clipboard consent proves the engine/adapter path, not an
 actual person's consent or full portal integration. Current HTTPS evidence proves
 refusal of untrusted certificates, not a real certificate-import journey.
+
+The integrated first-run suite exposed a fixture issue: multiple native test
+applications reused one exported D-Bus object path. Each fixture now uses its own
+application ID; the product retains one single-instance ID. Original failure and
+corrected run are preserved. Local integration has 35 unit and 20 GTK/WebKit/D-Bus
+checks. The combined Ubuntu package and actual first-run certificate/login/model
+journey remain separate acceptance work.
+
+The first hosted integration run passed 19 native cases, then the existing
+clipboard case was denied before the consent callback. It remains a failed
+original. The new setup cases now run in a separate GTK process so their additional
+application instances cannot share process-global WebKit/application state with
+the workspace suite. No clipboard setting, consent behavior or retry was changed;
+a corrected run must be assessed separately, not relabel the original as passed.
 
 Initial native test development exposed a gesture assumption: WebKit evaluator
 calls can count as gestures, so the navigation case now uses a page's own timed

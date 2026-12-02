@@ -14,6 +14,9 @@ from gi.repository import Gdk, Gio, GLib, Gtk, WebKit
 
 from .connections import Connection, Connections, browser_url, private_directory
 from .local_service import LocalService
+from .setup import Setup
+from .startup import Startup
+from .tray import Tray
 
 APP_ID = "io.github.bkrabach.Amplifier"
 
@@ -74,6 +77,14 @@ class Workspace(Gtk.ApplicationWindow):
         self.notice = Gtk.Label(wrap=True, selectable=True, visible=False,
                                 margin_start=16, margin_end=16, margin_top=8, margin_bottom=8)
         content.append(self.notice)
+        self.certificate_button = Gtk.Button(label="Certificate setup", visible=False,
+                                              halign=Gtk.Align.START, margin_start=16)
+        self.certificate_button.connect("clicked", lambda *_: application.open_certificate_setup())
+        content.append(self.certificate_button)
+        self.retry_button = Gtk.Button(label="Try again", visible=False,
+                                       halign=Gtk.Align.START, margin_start=16, margin_bottom=8)
+        self.retry_button.connect("clicked", lambda *_: self.view.reload())
+        content.append(self.retry_button)
         if related_view is None:
             self.view = WebKit.WebView(network_session=application.network_session(connection))
         else:
@@ -155,11 +166,14 @@ class Workspace(Gtk.ApplicationWindow):
     def tls_failed(self, _view, _uri, _certificate, _errors):
         self._tls_failed = True
         self.show_notice("This computer's certificate is not trusted. Complete its normal certificate setup, then reopen Amplifier.")
+        self.certificate_button.set_visible(self.connection.local)
+        self.retry_button.set_visible(True)
         return True  # Handled error, never an allowance of this certificate.
 
     def load_failed(self, _view, _stage, _url, _error):
         if not self._tls_failed:
             self.show_notice("This computer could not be reached. Check its connection or use Open in default browser.")
+            self.retry_button.set_visible(True)
         return True
 
     def load_changed(self, _view, event):
@@ -167,6 +181,8 @@ class Workspace(Gtk.ApplicationWindow):
             self._tls_failed = False
         elif event == WebKit.LoadEvent.COMMITTED:
             self.notice.set_visible(False)
+            self.certificate_button.set_visible(False)
+            self.retry_button.set_visible(False)
 
     def web_process_terminated(self, _view, _reason):
         self.show_notice("This window stopped responding. Your work stays on the computer. Reopen this window or use your browser.")
@@ -230,13 +246,16 @@ class Workspace(Gtk.ApplicationWindow):
 
 
 class Amplifier(Gtk.Application):
-    def __init__(self, *, config_root=None, data_root=None, local=None, external=None):
+    def __init__(self, *, config_root=None, data_root=None, local=None, external=None,
+                 setup=None, startup=None):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.config_root = config_root or Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "amplifier-desktop"
         self.data_root = data_root or Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "amplifier-desktop"
         self.registry = Connections(self.config_root)
         private_directory(self.data_root)
         self.local = local or LocalService()
+        self.setup = setup or Setup()
+        self.startup = startup or Startup(self.config_root.parent)
         self._external = external or (lambda uri: Gio.AppInfo.launch_default_for_uri(uri, None))
         self.workspaces = []
         self.sessions = {}
@@ -245,6 +264,19 @@ class Amplifier(Gtk.Application):
         self.local_managed = False
         self.local_ready = False
         self.local_busy = False
+        self.setup_busy = False
+        self.local_status = "Connect a computer"
+        self._presented_status = None
+        self.setup_message = ""
+        self.setup_needs_attention = False
+        self.tray = None
+        self.status_timer = 0
+        saved = next((item for item in self.registry.items.values() if item.local and item.binding), None)
+        if saved:
+            if local is None:
+                self.local = LocalService(Path(saved.binding["root"]))
+            self.local.expected_binding = saved.binding
+            self.local_managed = True
         self.add_main_option("background", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Stay in the background without starting a service or opening a window", None)
         self.add_main_option("new-window", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
@@ -278,6 +310,56 @@ class Amplifier(Gtk.Application):
         self.set_accels_for_action("app.zoom-in", ["<Primary>plus", "<Primary>equal"])
         self.set_accels_for_action("app.zoom-out", ["<Primary>minus"])
         self.set_accels_for_action("app.zoom-reset", ["<Primary>0"])
+        self.tray = Tray(self.activate, self.computers, lambda name: self.activate_action(name, None))
+        self.status_timer = GLib.timeout_add_seconds(30, self.observe_local)
+        self.observe_local()
+
+    def do_shutdown(self):
+        if self.status_timer:
+            GLib.source_remove(self.status_timer)
+            self.status_timer = 0
+        if self.tray:
+            self.tray.close()
+        Gtk.Application.do_shutdown(self)
+
+    def present_status(self, message):
+        self.local_status = message
+        presentation = (message, self.local_managed, self.local_busy, self.setup_busy,
+                        self.setup_message, self.setup_needs_attention)
+        if presentation == self._presented_status:
+            return
+        self._presented_status = presentation
+        if self.tray:
+            self.tray.update(message, managed=self.local_managed,
+                             busy=self.local_busy or self.setup_busy)
+        self.rebuild_computers()
+
+    def observe_local(self):
+        # Sign-in startup is passive. Only an already bound local installation
+        # is observed; a remote connection never grants lifecycle authority.
+        saved = next((item for item in self.registry.items.values() if item.local and item.binding), None)
+        if saved is None or self.local_busy or self.setup_busy:
+            return GLib.SOURCE_CONTINUE
+        self.local_busy = True
+        def done(value, error):
+            self.local_busy = False
+            if error:
+                self.local_ready = False
+                self.present_status("Local connection needs attention")
+                return
+            self.local_managed = value["service"].get("registered") is True
+            self.local_ready = value["ok"] is True
+            self.present_status(self.observed_status(value))
+        self.local.expected_binding = saved.binding
+        self.background(self.local.observe, done)
+        return GLib.SOURCE_CONTINUE
+
+    @staticmethod
+    def observed_status(value):
+        if value["ok"] is True:
+            return "Running on this computer"
+        return ("Local service stopped" if value["service"].get("health", {}).get("service") == "stopped"
+                else "Local connection needs attention")
 
     def do_command_line(self, command_line):
         options = command_line.get_options_dict()
@@ -394,36 +476,133 @@ class Amplifier(Gtk.Application):
         threading.Thread(target=run, daemon=True).start()
 
     def open_local(self, *, new=False, url=None):
-        if self.local_busy:
+        if self.local_busy or self.setup_busy:
             return
         if not self.local.available():
-            self.computers()
-            self.error("Install Amplifier on this computer first, or add a remote computer.")
+            self.install_local()
             return
+        existing = next((x for x in self.registry.items.values() if x.local), None)
+        self.local.expected_binding = existing.binding if existing else None
         self.local_busy = True
+        self.present_status("Opening Amplifier…")
         def done(value, error):
             self.local_busy = False
             self.local_managed = self.local_managed or self.local.managed is True
             if error:
+                self.present_status("Local connection needs attention")
                 self.error(error)
                 return
-            network = value["network"]
-            existing = next((x for x in self.registry.items.values() if x.local), None)
-            if existing and existing.origin != network["origin"]:
-                self.error("The installed computer's address changed. Its old windows and sign-in were kept. Remove the old connection in Computers before connecting again.")
+            try:
+                connection = self.register_local(value)
+            except (KeyError, TypeError, ValueError, OSError) as error:
+                self.present_status("Local connection needs attention")
+                self.error(error)
                 return
-            if existing is None:
-                existing = Connection.create("This computer", network["origin"], local=True,
-                    retained_local_http=network.get("mode") == "retained-loopback-http")
-                self.registry.add(existing)
             self.local_managed = True
             self.local_ready = True
-            self.open_connection(existing.id, new=new, url=url)
+            self.present_status("Running on this computer")
+            self.open_connection(connection.id, new=new, url=url)
         self.background(self.local.start, done)
 
+    def register_local(self, value):
+        binding = LocalService.binding(value)
+        existing = next((x for x in self.registry.items.values() if x.local), None)
+        if existing:
+            if existing.origin != binding["origin"] or (existing.binding and existing.binding != binding):
+                raise ValueError("The local installation changed. Its saved windows and sign-in were kept. Forget the old connection in Computers before connecting again.")
+            if existing.binding is None:
+                # Upgrade only the previously observed local address; keep its
+                # registration and website data. Future observations bind all fields.
+                existing = Connection(existing.id, existing.name, existing.origin, True, binding)
+                self.registry.items[existing.id] = existing
+                self.registry.save()
+        else:
+            existing = Connection.create("This computer", binding["origin"], local=True,
+                retained_local_http=value["network"].get("mode") == "retained-loopback-http", binding=binding)
+            self.registry.add(existing)
+        self.local.expected_binding = binding
+        return existing
+
+    def install_local(self, *, make_private=False):
+        if self.local_busy or self.setup_busy:
+            return
+        if not self.setup.available():
+            self.computers()
+            self.error("Install the complete Amplifier Ubuntu package to use this computer. You can still add another computer.")
+            return
+        self.setup_busy = True
+        self.setup_needs_attention = False
+        self.setup_message = "Installing Amplifier. Keep the app running until setup finishes."
+        self.computers()
+        self.present_status("Installing Amplifier…")
+        def work():
+            result = self.setup.run(make_private=make_private)
+            if result.get("ok") is not True or result.get("status") not in {"ready", "installed"}:
+                return result, None, None
+            # Only the local installed bootstrap supplies these paths. Confirm
+            # its exact installation independently before saving a connection.
+            binding = LocalService.binding(result)
+            local = LocalService(Path(binding["root"]))
+            local.expected_binding = binding
+            return result, local, local.observe()
+        def done(values, error):
+            self.setup_busy = False
+            if error:
+                self.setup_needs_attention = True
+                self.setup_message = str(error)
+                self.present_status("Setup needs attention")
+                return
+            result, local, observed = values
+            if result.get("status") == "confirmation-required" and result.get("sharedFolderPrivacy"):
+                self.setup_needs_attention = True
+                self.setup_message = "Your existing Amplifier folder needs to be private to your account."
+                self.present_status("Setup needs your permission")
+                choose(self.computers_window, "Make the Amplifier folder private?",
+                       "Only your account will be able to open this folder. Your chats and settings stay in place.",
+                       "Make private and continue", lambda yes: self.install_local(make_private=True) if yes else None)
+                return
+            if observed is None:
+                self.setup_needs_attention = True
+                self.setup_message = result.get("message") or "Setup could not finish. Reopen setup to check its saved progress."
+                self.present_status("Setup needs attention")
+                return
+            try:
+                connection = self.register_local(observed)
+                local.expected_binding = connection.binding
+                self.local = local
+                self.local_managed = observed["service"].get("registered") is True
+                self.local_ready = observed["ok"] is True
+                if result.get("kind") == "fresh":
+                    self.startup.set(True, new_default=True)
+                self.setup_message = "" if self.local_ready else "Amplifier is installed. Open this computer when you’re ready to start it."
+                self.present_status(self.observed_status(observed))
+                if self.local_ready:
+                    self.open_connection(connection.id)
+            except (KeyError, TypeError, ValueError, OSError) as error:
+                self.setup_needs_attention = True
+                self.setup_message = str(error)
+                self.present_status("Setup needs attention")
+        self.background(work, done)
+
+    def open_certificate_setup(self):
+        # A fixed public guide from the local setup owner, never a remote path
+        # or executable. WebKit retains ordinary certificate verification.
+        try:
+            import stat
+            guide = self.local.root / "browser-setup/index.html"
+            for path in (self.local.root, guide.parent, guide):
+                info = path.lstat()
+                if info.st_uid != os.getuid() or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+                    raise ValueError("The local certificate guide changed. Open the Amplifier installer.")
+            if not guide.is_file():
+                raise ValueError("Open the Amplifier installer to complete certificate setup.")
+            self._external(guide.as_uri())
+        except (ValueError, OSError, GLib.Error) as error:
+            self.error(error)
+
     def confirm_service(self, command, *, quitting=False):
-        if self.local_busy:
-            self.error("A service command is still running. Let it finish before continuing.")
+        if self.local_busy or self.setup_busy:
+            self.error("Setup or a service command is still running. Let it finish before continuing.")
             return
         if not self.local_managed:
             if quitting:
@@ -435,14 +614,18 @@ class Amplifier(Gtk.Application):
             if not yes:
                 return
             self.local_busy = True
+            self.present_status("Stopping Amplifier…" if command == "stop" else "Restarting Amplifier…")
             def done(value, error):
                 self.local_busy = False
                 if error:
+                    self.local_ready = False
+                    self.present_status("Local connection needs attention")
                     self.error(error)
                 elif quitting:
                     self.quit()
                 else:
                     self.local_ready = command != "stop"
+                    self.present_status("Local service stopped" if command == "stop" else "Running on this computer")
                     for window in self.workspaces:
                         if window.connection.local:
                             window.show_notice("The local service is stopped." if command == "stop" else "The local service restarted. Reconnect to see its current state.")
@@ -473,9 +656,29 @@ class Amplifier(Gtk.Application):
             return
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                       margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
-        local = Gtk.Button(label="Open this computer")
-        local.connect("clicked", lambda *_: self.open_local())
+        local = Gtk.Button(label="Check setup" if self.setup_needs_attention else
+                           "Open this computer" if self.local.available() else "Install Amplifier")
+        local.set_sensitive(not self.local_busy and not self.setup_busy)
+        local.connect("clicked", lambda *_: self.install_local() if self.setup_needs_attention else self.open_local())
         box.append(local)
+        if self.setup_message:
+            box.append(Gtk.Label(label=self.setup_message, wrap=True, xalign=0, selectable=True))
+        elif self.local_managed:
+            box.append(Gtk.Label(label=self.local_status, xalign=0))
+        if any(item.local for item in self.registry.items.values()):
+            try:
+                enabled = self.startup.enabled()
+                startup = Gtk.CheckButton(label="Keep Amplifier available at sign-in", active=enabled is True)
+                startup.connect("toggled", self.change_startup)
+                box.append(startup)
+            except (ValueError, OSError):
+                box.append(Gtk.Label(label="Startup is managed in Ubuntu’s Startup Applications.", wrap=True, xalign=0))
+            controls = Gtk.Box(spacing=8)
+            for label, command in [("Stop…", "stop"), ("Restart…", "restart")]:
+                control = Gtk.Button(label=label, sensitive=self.local_managed and not self.local_busy and not self.setup_busy)
+                control.connect("clicked", lambda _button, name=command: self.confirm_service(name))
+                controls.append(control)
+            box.append(controls)
         if not self.registry.items:
             box.append(Gtk.Label(label="Use Amplifier here or connect another computer.", wrap=True))
         for connection in self.registry.items.values():
@@ -500,6 +703,13 @@ class Amplifier(Gtk.Application):
         quit_button.connect("clicked", lambda *_: self.request_quit())
         box.append(quit_button)
         self.computers_window.set_child(box)
+
+    def change_startup(self, button):
+        try:
+            self.startup.set(button.get_active())
+        except (ValueError, OSError) as error:
+            self.error(error)
+            self.rebuild_computers()
 
     def text_form(self, title, fields, apply):
         window = Gtk.Window(title=title, transient_for=self.get_active_window(), modal=True,

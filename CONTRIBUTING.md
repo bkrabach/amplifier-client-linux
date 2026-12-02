@@ -13,12 +13,15 @@ For tests and packaging:
 sudo apt install xvfb xauth dbus-x11 xdotool openssl desktop-file-utils
 /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py' -v
 xvfb-run -a dbus-run-session -- /usr/bin/python3 -m unittest discover -s tests -p native_workspace.py -v
+xvfb-run -a dbus-run-session -- /usr/bin/python3 -m unittest discover -s tests -p native_setup.py -v
 desktop-file-validate packaging/io.github.bkrabach.Amplifier.desktop
 /usr/bin/python3 scripts/package.py
 /usr/bin/python3 scripts/check_package.py dist
 ```
 
 Use the system Python for native checks so its GI packages are available. The
+setup and workspace suites run in separate processes: GTK application and WebKit
+state outlive individual fixture objects. The
 native suite starts only temporary loopback servers and isolated Xvfb/D-Bus
 sessions. It never uses an installed Amplifier service, changes trust, or calls a
 model. File/clipboard chooser answers are controlled fixture inputs. A real

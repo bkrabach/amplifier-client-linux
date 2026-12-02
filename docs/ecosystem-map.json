@@ -1,0 +1,136 @@
+{
+  "citations": [
+    {
+      "git_blob": "79119adc00b6649de9a8e0418c247d30f80d98c4",
+      "path": "README.md",
+      "ref": "dd6efb0e75592c4bfa8592efad52b4c4bacdc073",
+      "sha256": "a2744ccd1c88ea66507da1e58a11dcd41e8dd46f9e757af6d3cd91c38e296b7f",
+      "url": "https://github.com/bkrabach/amplifier-client-linux/blob/dd6efb0e75592c4bfa8592efad52b4c4bacdc073/README.md"
+    },
+    {
+      "git_blob": "1733e723e77a61cf3721390797dfcff6df5a61e6",
+      "path": "VISION.md",
+      "ref": "dd6efb0e75592c4bfa8592efad52b4c4bacdc073",
+      "sha256": "7f12f4456850e73c22254c3f8da4e42779b024878e58e8d06e819da2156459a1",
+      "url": "https://github.com/bkrabach/amplifier-client-linux/blob/dd6efb0e75592c4bfa8592efad52b4c4bacdc073/VISION.md"
+    },
+    {
+      "git_blob": "59569c9c608a8ed4797435c930ff135cd6b32dac",
+      "path": "docs/architecture.md",
+      "ref": "dd6efb0e75592c4bfa8592efad52b4c4bacdc073",
+      "sha256": "5e46d3119ad4a29b77d68e72e31667e32cefd1af1172f56319626d4cc5b2ccca",
+      "url": "https://github.com/bkrabach/amplifier-client-linux/blob/dd6efb0e75592c4bfa8592efad52b4c4bacdc073/docs/architecture.md"
+    },
+    {
+      "git_blob": "a157c0bf4bb12ee66dda7a8ef87f925459ccb80b",
+      "path": "docs/product/VISION.md",
+      "ref": "ae868bf88479a413a447840604a5e1ed8e0863af",
+      "sha256": "a01b361467eaaa44cae8ee41648f83c6124700392531344a1c00f91e1b61fa37",
+      "url": "https://github.com/microsoft/amplifier/blob/ae868bf88479a413a447840604a5e1ed8e0863af/docs/product/VISION.md"
+    },
+    {
+      "git_blob": "706181c48913cada18752dabdd483d77a6d681fd",
+      "path": "docs/product/implementation.md",
+      "ref": "ae868bf88479a413a447840604a5e1ed8e0863af",
+      "sha256": "922e7f4dfc3c12c13567e10bee2757408de6d43e62eacfccda4602248f03e187",
+      "url": "https://github.com/microsoft/amplifier/blob/ae868bf88479a413a447840604a5e1ed8e0863af/docs/product/implementation.md"
+    }
+  ],
+  "display_name": "Amplifier for Ubuntu",
+  "edges": [
+    {
+      "from": "self",
+      "relation": "contains",
+      "to": "registry"
+    },
+    {
+      "from": "self",
+      "relation": "contains",
+      "to": "workspace"
+    },
+    {
+      "from": "self",
+      "relation": "contains",
+      "to": "native"
+    },
+    {
+      "from": "self",
+      "relation": "uses",
+      "to": "host"
+    },
+    {
+      "from": "workspace",
+      "relation": "uses",
+      "to": "web"
+    },
+    {
+      "from": "product",
+      "relation": "supports",
+      "to": "self"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "self",
+      "kind": "self",
+      "label": "Amplifier for Ubuntu",
+      "repository": "bkrabach/amplifier-client-linux"
+    },
+    {
+      "id": "registry",
+      "kind": "internal",
+      "label": "One saved computer registry"
+    },
+    {
+      "id": "workspace",
+      "kind": "internal",
+      "label": "GTK4 / WebKit windows"
+    },
+    {
+      "id": "native",
+      "kind": "internal",
+      "label": "Installed local-service adapter"
+    },
+    {
+      "id": "host",
+      "kind": "external",
+      "label": "Unified service",
+      "repository": "microsoft/amplifier-unified"
+    },
+    {
+      "id": "web",
+      "kind": "external",
+      "label": "Host-served web workspace",
+      "repository": "microsoft/amplifier-client-web"
+    },
+    {
+      "id": "product",
+      "kind": "external",
+      "label": "Amplifier product agreements",
+      "repository": "microsoft/amplifier"
+    }
+  ],
+  "notes": [
+    "This is an independent open-source project hosted by bkrabach, not a Microsoft component in the Constellation family index.",
+    "The preview does not install the local service. Package and native-engine checks do not establish actual local/remote Unified sign-in and model use.",
+    "One registry binds isolated persistent web sessions and independent windows. It copies neither browser cookies nor chat history and embeds no agent runtime or native script bridge.",
+    "Ubuntu/APT owns Python, GTK, WebKit and the desktop package. The installed local service owns execution, updates and lifecycle; remote-only use needs no local service.",
+    "Tray/status, Tempo, notifications, protected capture and real accessibility/trust journeys remain to be completed or qualified. WSL normally uses the Windows client to view its Linux service."
+  ],
+  "purpose": "Open Amplifier computers in native Ubuntu workspaces. An independent source preview.",
+  "ref": "dd6efb0e75592c4bfa8592efad52b4c4bacdc073",
+  "repository": "bkrabach/amplifier-client-linux",
+  "roles": [
+    "Experience"
+  ],
+  "scope": "native workspace source preview",
+  "start_cta": {
+    "label": "Read the Ubuntu preview guide",
+    "url": "https://github.com/bkrabach/amplifier-client-linux/blob/dd6efb0e75592c4bfa8592efad52b4c4bacdc073/README.md"
+  },
+  "summary": "An Ubuntu 24.04 preview uses the system GTK4/WebKit engine to display the existing web workspace. A small Debian app package exists; combined service installation and real desktop chat qualification remain pending.",
+  "supports_roles": [
+    "Conversation"
+  ],
+  "visibility": "public"
+}

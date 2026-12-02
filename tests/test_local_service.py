@@ -20,6 +20,7 @@ class LocalServiceTest(unittest.TestCase):
 
     def state(self, ready=True, **changes):
         value = {"schemaVersion": 1, "ok": ready, "root": str(self.root),
+                 "home": str(self.root / "app"),
                  "launcher": str(self.service.launcher),
                  "service": {"registered": True, "ready": ready,
                              "health": {"service": "running" if ready else "stopped"}},
@@ -121,6 +122,19 @@ class LocalServiceTest(unittest.TestCase):
     def test_actual_launcher_argv_and_empty_stop_output(self):
         self.service.launcher.write_text("#!/bin/sh\n[ \"$1\" = service ] && [ \"$2\" = stop ] && [ \"$#\" = 2 ]\n")
         self.service._command(["service", "stop"], structured=False)
+
+    def test_bound_identity_changes_are_refused_before_lifecycle_effect(self):
+        original = self.state()
+        self.service.expected_binding = self.service.binding(original)
+        for changes in [{"home": str(self.root / "other")},
+                        {"network": {"origin": "https://elsewhere.example"}},
+                        {"network": {"origin": "https://localhost:8765", "caFingerprint": "new-root"}}]:
+            for command in (self.service.start, self.service.stop, self.service.restart):
+                with self.subTest(changes=changes, command=command.__name__), \
+                        patch.object(self.service, "_command", return_value=self.state(**changes)) as run:
+                    with self.assertRaisesRegex(ValueError, "installation changed"):
+                        command()
+                    run.assert_called_once_with(["--consumer-setup-observe"])
 
 
 if __name__ == "__main__":

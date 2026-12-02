@@ -119,6 +119,9 @@ class NativeWorkspaceTest(unittest.TestCase):
         for window in list(cls.app.get_windows()):
             window.destroy()
         cls.app.quit()
+        cls.app.tray.close()
+        GLib.source_remove(cls.app.status_timer)
+        cls.app.status_timer = 0
         cls.server.shutdown()
         cls.server.server_close()
         cls.temp.cleanup()
@@ -190,7 +193,7 @@ class NativeWorkspaceTest(unittest.TestCase):
         thread.start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        connection = Connection.create("TLS fixture", f"https://127.0.0.1:{server.server_port}")
+        connection = Connection.create("TLS fixture", f"https://127.0.0.1:{server.server_port}", local=True)
         window = Workspace(self.app, connection)
         self.app.workspaces.append(window)
         self.windows.append(window)
@@ -200,6 +203,17 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertTrue(window.notice.get_visible())
         self.assertIn("certificate", window.notice.get_text())
         self.assertNotEqual(window.view.get_title(), "Workspace fixture")
+        self.assertTrue(window.certificate_button.get_visible())
+        self.assertTrue(window.retry_button.get_visible())
+        with patch.object(self.app, "open_certificate_setup") as guide, \
+                patch.object(self.app, "install_local") as setup, patch.object(self.app, "open_local") as start, \
+                patch.object(window.view, "reload") as reload:
+            window.certificate_button.emit("clicked")
+            window.retry_button.emit("clicked")
+        guide.assert_called_once()
+        reload.assert_called_once()
+        setup.assert_not_called()
+        start.assert_not_called()
 
     def test_real_download_save_and_cancel_callback(self):
         window = self.window()
@@ -348,7 +362,9 @@ class NativeWorkspaceTest(unittest.TestCase):
         local = Mock()
         local.managed = True
         local.available.return_value = True
-        local.start.return_value = {"network": {"origin": self.address, "mode": "retained-loopback-http"}}
+        local.start.return_value = {"root": str(self.root / "local"), "home": str(self.root / "local/app"),
+            "launcher": str(self.root / "local/bin/amplifier-unified"),
+            "network": {"origin": self.address, "mode": "retained-loopback-http"}}
         local.stop.return_value = {"service": {"health": {"service": "stopped"}}}
         self.app.local = local
         self.app.local_ready = self.app.local_managed = False
