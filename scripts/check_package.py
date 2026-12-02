@@ -29,6 +29,18 @@ def check(directory: Path):
             else:
                 assert member.mode == 0o755
     assert observed == expected
+    controls = subprocess.check_output(["dpkg-deb", "--ctrl-tarfile", str(package)])
+    with tarfile.open(fileobj=io.BytesIO(controls), mode="r:") as archive:
+        observed_controls = {}
+        for member in archive:
+            assert member.uid == member.gid == 0
+            if member.isfile():
+                name = member.name.removeprefix("./")
+                assert member.mode == (0o755 if name in {"postinst", "prerm"} else 0o644)
+                observed_controls[name] = hashlib.sha256(archive.extractfile(member).read()).hexdigest()
+            else:
+                assert member.isdir()
+        assert observed_controls == receipt["controlFiles"]
     with tempfile.TemporaryDirectory(prefix="amplifier-desktop-readback-") as temporary:
         subprocess.run(["dpkg-deb", "-x", str(package), temporary], check=True)
         library = str(Path(temporary) / "usr/lib/amplifier-desktop")

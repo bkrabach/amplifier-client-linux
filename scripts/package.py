@@ -28,7 +28,8 @@ def build(destination: Path):
                    Path("usr/share/icons/hicolor/256x256/apps/io.github.bkrabach.Amplifier.png")),
                   (source / "LICENSE", Path("usr/share/doc/amplifier-desktop/copyright")),
                   (source / "assets/LICENSE", Path("usr/share/doc/amplifier-desktop/branding-license")),
-                  (source / "assets/origin.json", Path("usr/share/doc/amplifier-desktop/branding-origin.json"))]
+                  (source / "assets/origin.json", Path("usr/share/doc/amplifier-desktop/branding-origin.json")),
+                  (source / "packaging/amplifier-desktop.apparmor", Path("etc/apparmor.d/amplifier-desktop"))]
         for original, target in files:
             target = root / target
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -43,17 +44,24 @@ def build(destination: Path):
             f"Package: amplifier-desktop\nVersion: {version}\nArchitecture: all\n"
             "Maintainer: Amplifier contributors <noreply@github.com>\n"
             "Section: utils\nPriority: optional\n"
-            "Depends: python3 (>= 3.12), python3-gi, gir1.2-gtk-4.0 (>= 4.10), gir1.2-webkit-6.0\n"
+            "Depends: python3 (>= 3.12), python3-gi, gir1.2-gtk-4.0 (>= 4.10), gir1.2-webkit-6.0, apparmor (>= 4.0)\n"
             "Homepage: https://github.com/bkrabach/amplifier-client-linux\n"
             "Description: Amplifier's Ubuntu desktop workspace\n"
             " Native windows for local and remote Amplifier computers, using the system WebKit engine.\n")
         (control / "control").chmod(0o644)
+        (control / "conffiles").write_text("/etc/apparmor.d/amplifier-desktop\n")
+        (control / "conffiles").chmod(0o644)
+        for script in ("postinst", "prerm"):
+            shutil.copyfile(source / "packaging" / script, control / script)
+            (control / script).chmod(0o755)
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(result)], check=True)
         receipt = {"version": version, "file": result.name, "bytes": result.stat().st_size,
                    "sha256": hashlib.sha256(result.read_bytes()).hexdigest(),
                    "kind": "unreleased-source-preview", "architecture": "all",
                    "sourceFiles": {str(target): hashlib.sha256(original.read_bytes()).hexdigest()
-                                   for original, target in files}}
+                                   for original, target in files},
+                   "controlFiles": {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                                    for p in control.iterdir() if p.is_file()}}
         (destination / "package.json").write_text(json.dumps(receipt, indent=2) + "\n")
         return result
 

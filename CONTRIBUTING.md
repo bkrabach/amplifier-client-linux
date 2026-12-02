@@ -24,6 +24,13 @@ sessions. It never uses an installed Amplifier service, changes trust, or calls 
 model. File/clipboard chooser answers are controlled fixture inputs. A real
 desktop acceptance remains separate.
 
+On a clean Ubuntu 24.04 machine, build/install the preview package so its
+application-specific AppArmor profile permits WebKit to create its sandbox. For
+source tests after that installation, run the native command through
+`aa-exec -p amplifier-desktop --`. Do not disable the global restriction or the
+WebKit sandbox. The hosted workflow installs and removes only its owned package;
+`scripts/installed_smoke.py` must never run on a kept machine.
+
 Package construction uses temporary staging and removes it afterward. It refuses
 to overwrite an existing package; use a different output directory for changed
 source. `dist/package.json` records the package hash and included source hashes.

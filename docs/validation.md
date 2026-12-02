@@ -10,7 +10,7 @@ released by this repo.
 | Workspace | Real HTML form sign-in, streamed response chunks, separate sign-ins, two-process cookie persistence, independent windows and draft-preserving reopen |
 | Input/files | Actual file-input upload and clipboard read from native input; download/save/cancel, native keyboard zoom to 200% and reset; fixture-controlled chooser decisions |
 | TLS/navigation | Real self-signed endpoint refused; automatic external navigation blocked, exact default-browser URL retained |
-| Package | `.deb` composition, root-owned file inventory, system dependencies, desktop entry and source-hash receipt; no host installation |
+| Package | `.deb` composition, root-owned file inventory, system dependencies, desktop entry and source-hash receipt; kept-host installation unqualified |
 | Ubuntu x86-64 | CI uses the same Ubuntu stack; its result is separate from local ARM evidence |
 | Real Amplifier | Installed local/remote login, real model/chat, auth refresh, reconnect and long-lived service work still need actual desktop acceptance |
 | Desktop accessibility | Native GTK controls and host web semantics exist; screen-reader journey not yet qualified |
@@ -29,3 +29,10 @@ redirect. A clipboard run also returned a denial before a later diagnostic pass;
 the fixture now waits for actual clipboard ownership and document focus before
 its native click. Original results remain retained; this is not a general
 screen-capture or browser-feature parity claim.
+
+The first clean Ubuntu x86-64 run passed unit checks then failed before rendering:
+AppArmor denied bubblewrap's namespace. The ARM development host already had a
+separate allowance, so its engine pass did not prove clean installation. The
+package now provides only Amplifier's own profile. Clean hosted installation,
+normal entry/profile inheritance, the unchanged native suite and package removal
+are checked explicitly; their CI result remains distinct from real desktop use.

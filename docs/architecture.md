@@ -43,6 +43,15 @@ reopen a window after all windows close. The common tray/status and integrated
 service-installer journey are pending; this package must not be advertised as the
 completed combined installer.
 
+Ubuntu 24.04 restricts unprivileged user namespaces. The package includes the
+[documented per-application AppArmor allowance](https://documentation.ubuntu.com/release-notes/24.04/)
+for `/usr/bin/amplifier-desktop` to create WebKit's sandbox. Package configuration
+loads this one profile and removal unloads it. It does not install a global
+bubblewrap exception, disable the system restriction, or disable WebKit sandboxing.
+The hosted installed-entry check verifies that the script entry and its WebKit
+children actually inherit the named profile; running Python directly from source
+does not have that installed-entry attachment.
+
 WebKit is serviced by Ubuntu. [Clipboard permissions](https://webkitgtk.org/reference/webkitgtk/stable/class.ClipboardPermissionRequest.html)
 use its native request signal; no unconditional JavaScript clipboard-access
 setting is enabled. File selection and download save/cancel use GTK dialogs.

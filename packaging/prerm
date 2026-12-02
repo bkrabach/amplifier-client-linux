@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+if [ "$1" = remove ] && [ -r /sys/kernel/security/apparmor/profiles ] &&
+    grep -q '^amplifier-desktop (' /sys/kernel/security/apparmor/profiles; then
+    apparmor_parser -R /etc/apparmor.d/amplifier-desktop
+fi

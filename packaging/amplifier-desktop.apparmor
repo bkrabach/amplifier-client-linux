@@ -1,0 +1,8 @@
+# Allow only Amplifier's installed entry to create WebKit's sandbox.
+# Ubuntu's global unprivileged-user-namespace restriction stays enabled.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile amplifier-desktop /usr/bin/amplifier-desktop flags=(unconfined) {
+  userns,
+}
