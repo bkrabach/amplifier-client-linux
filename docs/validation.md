@@ -32,6 +32,13 @@ corrected run are preserved. Local integration has 35 unit and 20 GTK/WebKit/D-B
 checks. The combined Ubuntu package and actual first-run certificate/login/model
 journey remain separate acceptance work.
 
+The first hosted integration run passed 19 native cases, then the existing
+clipboard case was denied before the consent callback. It remains a failed
+original. The new setup cases now run in a separate GTK process so their additional
+application instances cannot share process-global WebKit/application state with
+the workspace suite. No clipboard setting, consent behavior or retry was changed;
+a corrected run must be assessed separately, not relabel the original as passed.
+
 Initial native test development exposed a gesture assumption: WebKit evaluator
 calls can count as gestures, so the navigation case now uses a page's own timed
 redirect. A clipboard run also returned a denial before a later diagnostic pass;
