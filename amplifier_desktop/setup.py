@@ -25,7 +25,7 @@ class Setup:
             if (not self.launcher.is_absolute() or not stat.S_ISREG(info.st_mode)
                     or info.st_uid not in {0, os.getuid()} or info.st_mode & 0o022):
                 raise ValueError("The installed Amplifier setup entry needs repair.")
-            args = [str(self.launcher), "--yes", "--json", "--no-open"]
+            args = [str(self.launcher), "--yes", "--json", "--no-open", "--native-client"]
             if make_private:
                 args.append("--make-shared-private")
             # The canonical owner supplies phase limits and durable recovery.
@@ -42,6 +42,8 @@ class Setup:
                     or result.returncode not in {0, 1, 2}
                     or (result.returncode == 1 and value.get("ok") is not False)):
                 raise ValueError("Setup returned an unrecognized result. Your installation was kept.")
+            if value.get("status") in {"ready", "installed"} and value.get("nativeClient") is not True:
+                raise ValueError("This setup release has not confirmed native app setup. Check its saved result before continuing.")
             return value
         finally:
             self._lock.release()

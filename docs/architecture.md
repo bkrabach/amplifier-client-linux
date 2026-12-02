@@ -20,7 +20,7 @@ normal TLS and sign-in. The preview does not offer address editing that could
 silently repoint a saved sign-in.
 
 **Install Amplifier** invokes the fixed `/usr/bin/amplifier-setup` entry with
-`--yes --json --no-open`. It retains any additional folder-privacy confirmation;
+`--yes --json --no-open --native-client`. It retains any additional folder-privacy confirmation;
 unknown results reopen the canonical setup operation instead of replaying effects.
 Setup's existing phase limits and journal own recovery; closing a window keeps
 setup running, and Quit waits for its result.
@@ -70,9 +70,11 @@ accepts an untrusted certificate. **Try again** reloads only that workspace,
 without another setup or service effect. WebKit6 has no per-session CA database
 setter; its certificate-allowance API suppresses later errors for that host and
 certificate. It is not used as a substitute for ordinary handshake validation.
-The shared setup owner currently also creates
-its browser shortcut even with `--no-open`. Removing that duplicate and qualifying
-the real combined installation remain shared-installer work.
+The explicit native mode leaves launching to the app and retires only the shared
+setup owner's unchanged browser shortcut. Customized entries stay intact.
+Older setup backends reject the explicit native option before installation,
+rather than silently ignore it. Combined package delivery and the real certificate,
+login and model journey remain separate qualification work.
 
 Ubuntu 24.04 restricts unprivileged user namespaces. The package includes the
 [documented per-application AppArmor allowance](https://documentation.ubuntu.com/release-notes/24.04/)

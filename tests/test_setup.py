@@ -23,7 +23,7 @@ class SetupTest(unittest.TestCase):
         body = {"schemaVersion": 1, "ok": True, "status": "confirmation-required", "sharedFolderPrivacy": {"mode": 509}}
         with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 2, json.dumps(body).encode(), b"")) as run:
             self.assertEqual(self.setup.run(), body)
-            self.assertEqual(run.call_args.args[0], [str(self.launcher), "--yes", "--json", "--no-open"])
+            self.assertEqual(run.call_args.args[0], [str(self.launcher), "--yes", "--json", "--no-open", "--native-client"])
             self.setup.run(make_private=True)
             self.assertEqual(run.call_args.args[0][-1], "--make-shared-private")
             self.assertNotIn("timeout", run.call_args.kwargs)
@@ -34,6 +34,16 @@ class SetupTest(unittest.TestCase):
             with patch("subprocess.run", return_value=subprocess.CompletedProcess([], code, json.dumps(body).encode(), b"")) as run:
                 self.assertEqual(self.setup.run()["status"], status)
                 self.assertEqual(run.call_count, 1)
+
+    def test_success_requires_explicit_native_completion(self):
+        for native, accepted in [(None, False), (False, False), (True, True)]:
+            value = {"schemaVersion": 1, "ok": True, "status": "ready", "nativeClient": native}
+            with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps(value).encode(), b"")):
+                if accepted:
+                    self.assertEqual(self.setup.run(), value)
+                else:
+                    with self.assertRaisesRegex(ValueError, "native app setup"):
+                        self.setup.run()
 
     def test_malformed_or_excessive_output_never_becomes_ready(self):
         for code, body in [(0, b"private raw failure"), (0, b"x" * 131073),

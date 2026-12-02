@@ -43,3 +43,20 @@ Windows app to view the Linux service rather than installing a second desktop.
 
 [Product direction](VISION.md) · [Contributing](CONTRIBUTING.md) ·
 [Support](SUPPORT.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+
+<!-- ecosystem-map:start -->
+## Where this fits
+
+An Ubuntu 24.04 preview uses the system GTK4/WebKit engine to display the existing web workspace. A small Debian app package exists; combined service installation and real desktop chat qualification remain pending.
+
+![Ecosystem roles and component relationships](docs/ecosystem-map.svg)
+
+[Ecosystem map](https://microsoft.github.io/amplifier-constellation/projects/amplifier-client-linux/) · [Open the map](docs/ecosystem-map.svg) · [Map guide](https://github.com/microsoft/amplifier-constellation/blob/main/docs/ecosystem-maps.md)
+
+<details>
+<summary>The five shared building blocks</summary>
+
+[![Experience, Conversation, Agent Instance, Connection and Tool](https://raw.githubusercontent.com/microsoft/amplifier-constellation/main/site/assets/art/building-blocks.png)](https://microsoft.github.io/amplifier-constellation/)
+
+</details>
+<!-- ecosystem-map:end -->

@@ -27,7 +27,7 @@ class NativeSetupTest(unittest.TestCase):
         self.installed = self.root / "installed"
         self.launcher = self.installed / "bin/amplifier-unified"
         self.launcher.parent.mkdir(parents=True)
-        self.state = {"schemaVersion": 1, "ok": True, "kind": "fresh", "status": "ready",
+        self.state = {"schemaVersion": 1, "ok": True, "kind": "fresh", "status": "ready", "nativeClient": True,
                       "root": str(self.installed), "home": str(self.installed / "app"),
                       "launcher": str(self.launcher), "network": {"origin": self.address,
                       "mode": "retained-loopback-http"},
@@ -40,7 +40,7 @@ class NativeSetupTest(unittest.TestCase):
         self.launcher.chmod(0o700)
         self.bootstrap = self.root / "amplifier-setup"
         self.bootstrap.write_text("#!/usr/bin/python3\nimport pathlib,sys\np=pathlib.Path(__file__).parent\n"
-                                 "assert sys.argv[1:] == ['--yes','--json','--no-open']\n"
+                                 "assert sys.argv[1:] == ['--yes','--json','--no-open','--native-client']\n"
                                  "print((p/'installed/state.json').read_text())\n")
         self.bootstrap.chmod(0o700)
         self.local = LocalService(self.root / "absent")
