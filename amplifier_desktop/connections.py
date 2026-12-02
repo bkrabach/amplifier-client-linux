@@ -159,7 +159,8 @@ class Connections:
         if connection.local and any(x.local for x in self.items.values()):
             raise ValueError("This computer already has a local connection.")
         self.items[connection.id] = connection
-        self.preferred = connection.id
+        if self.preferred is None:
+            self.preferred = connection.id
         self.save()
 
     def rename(self, ident: str, name: str):

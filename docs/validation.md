@@ -55,3 +55,21 @@ are checked explicitly; their CI result remains distinct from real desktop use.
 The next hosted run timed out downloading Ubuntu dependencies from its EC2 mirror,
 before package or application effects. CI now selects Ubuntu's official HTTPS
 archive for that mirror while retaining normal repository signature checks.
+
+## Integrated header
+
+Local ARM qualification passes 39 unit cases, 14 actual GTK/WebKit workspace
+cases and seven setup/tray cases. The header case checks the isolated main-frame
+adapter, native fallback, per-computer drafts and cookies when switching, explicit
+default selection, stale requests and 200% zoom. Follow-up checks cover invalid
+geometry returning both owners to the native fallback and preserving the default
+when adding another computer. The composed Debian package's 17 files and source
+import pass inspection; this is not a kept-host installation.
+
+The first workspace run had two fixture call sites left behind by the retained
+page refactor; those were corrected. Its clipboard case also failed before native
+consent. An unchanged baseline reproduced that clipboard failure, and the later
+complete run passed: the clipboard fixture remains intermittent, not repaired by
+this change. Hosted Ubuntu and the paired production web-header results remain
+separate from these local adapter checks. No installed service, trust, account or
+model was changed.

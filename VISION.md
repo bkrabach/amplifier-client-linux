@@ -17,6 +17,8 @@ repo; [implementation status](docs/validation.md) does not redefine them.
    bound to its registration. Remote-only use requires no local service.
 3. Show the existing web workspace. Add no copied chat UI, execution runtime,
    arbitrary native JavaScript bridge or credential transfer between browsers.
+   The web header shares one row with native window controls and a compact computer
+   menu; managing connections and choosing a default remain separate actions.
 4. Start, Stop and Restart use the installation's canonical launcher and observed
    results. Closing windows doesn't stop work. Explicit Quit confirms before
    stopping the local installation this app manages. Never control remote or

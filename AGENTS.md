@@ -9,8 +9,12 @@ explicitly when direction changes; passing a fixture is not product acceptance.
 Keep it scrappy, simple and DRY. Prefer one existing owner and fewer decisions
 over an additional abstraction. Use Ubuntu's maintained WebKit/GTK stack. Do not
 copy Unified's web client, build an agent runtime, read host control tokens, add
-a JavaScript bridge, copy browser cookies, weaken TLS, or replace canonical service
+a general JavaScript command bridge, copy browser cookies, weaken TLS, or replace canonical service
 operations with process or systemctl commands.
+
+The narrow shared window-presentation adapter is allowed: header geometry and
+opening the native computer menu only. Its isolated main-frame boundary must
+not expose credentials, service operations or the saved connection list.
 
 Keep computer/account/session identity attached to each window, permission,
 download and callback. Reopening must preserve drafts. Uncertain service results

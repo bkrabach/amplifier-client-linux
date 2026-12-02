@@ -1,4 +1,4 @@
-"""GTK workspace around the host's web client. There is deliberately no JS bridge."""
+"""GTK workspace around the host web client with bounded window presentation."""
 from __future__ import annotations
 
 import os
@@ -17,6 +17,7 @@ from .local_service import LocalService
 from .setup import Setup
 from .startup import Startup
 from .tray import Tray
+from .window_header import HeaderOverlay, WindowHeader
 
 APP_ID = "io.github.bkrabach.Amplifier"
 
@@ -37,43 +38,105 @@ class Workspace(Gtk.ApplicationWindow):
     def __init__(self, application, connection: Connection, *, related_view=None):
         super().__init__(application=application, default_width=1180, default_height=800)
         self.owner = application
-        self.connection = connection  # This window's destination never follows a global selection.
+        self.pages = {}
+        self.active = None
+        self._initial_connection = connection
+        self.set_title(f"{connection.name} — Amplifier")
+        self.overlay = HeaderOverlay()
+        self.stack = Gtk.Stack()
+        self.overlay.set_child(self.stack)
+        self.set_child(self.overlay)
+        self.header = WindowHeader(self)
+        self._add_page(connection, related_view=related_view)
+        self.connect("close-request", self.closing)
+
+    @property
+    def connection(self):
+        return self.active.connection if self.active else self._initial_connection
+
+    @property
+    def view(self):
+        return self.active.view
+
+    @property
+    def notice(self):
+        return self.active.notice
+
+    @property
+    def certificate_button(self):
+        return self.active.certificate_button
+
+    @property
+    def retry_button(self):
+        return self.active.retry_button
+
+    @property
+    def _tls_failed(self):
+        return self.active._tls_failed
+
+    def _add_page(self, connection, *, related_view=None):
+        page = WorkspacePage(self, connection, related_view=related_view)
+        self.pages[connection.id] = page
+        self.stack.add_named(page, connection.id)
+        self.active = page
+        self.stack.set_visible_child(page)
+        return page
+
+    def has_connection(self, ident):
+        return ident in self.pages
+
+    def select_connection(self, ident):
+        if ident in self.owner.forgetting or ident not in self.owner.registry.items:
+            return
+        connection = self.owner.registry.items[ident]
+        if ident == self.connection.id:
+            return
+        self.header.reset()
+        page = self.pages.get(ident)
+        if page:
+            self.active = page
+            self.stack.set_visible_child(page)
+            self.header.queue_geometry()
+        else:
+            page = self._add_page(connection)
+            page.load()
+        page.update_title()
+
+    def registry_changed(self):
+        for ident, page in self.pages.items():
+            saved = self.owner.registry.items.get(ident)
+            if saved and saved.origin == page.connection.origin:
+                page.connection = saved
+        self.active.update_title()
+        self.header.queue_geometry()
+
+    def load(self, url=None):
+        self.active.load(url)
+
+    def open_in_browser(self):
+        self.active.open_in_browser()
+
+    def show_notice(self, message):
+        self.active.show_notice(message)
+
+    def closing(self, _window):
+        if self in self.owner.workspaces:
+            self.owner.workspaces.remove(self)
+        self.header.close()
+        return False  # Closing a window never stops a service or remote work.
+
+
+class WorkspacePage(Gtk.Box):
+    """A retained computer page; callbacks never follow a later window selection."""
+    def __init__(self, window, connection, *, related_view=None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.window = window
+        self.owner = application = window.owner
+        self.connection = connection
         self.pending_dialogs = []
         self._tls_failed = False
-        self.set_title(f"{connection.name} — Amplifier")
-        header = Gtk.HeaderBar()
-        title = Gtk.Label(label=connection.name, ellipsize=3)
-        title.set_tooltip_text(connection.origin)
-        header.set_title_widget(title)
-        self.set_titlebar(header)
-        computers = Gtk.Button(icon_name="computer-symbolic", tooltip_text="Computers")
-        computers.connect("clicked", lambda *_: application.computers())
-        header.pack_start(computers)
-        another = Gtk.Button(icon_name="window-new-symbolic", tooltip_text="New window")
-        another.connect("clicked", lambda *_: application.open_connection(connection.id, new=True))
-        header.pack_start(another)
-        external = Gtk.Button(icon_name="web-browser-symbolic", tooltip_text="Open in default browser")
-        external.connect("clicked", lambda *_: self.open_in_browser())
-        header.pack_end(external)
-        menu = Gio.Menu()
-        menu.append("Computers", "app.computers")
-        menu.append("New window", "app.new-window")
-        menu.append("Open in default browser", "app.browser")
-        zoom = Gio.Menu()
-        zoom.append("Zoom in", "app.zoom-in")
-        zoom.append("Zoom out", "app.zoom-out")
-        zoom.append("Actual size", "app.zoom-reset")
-        menu.append_section(None, zoom)
-        if connection.local:
-            service = Gio.Menu()
-            service.append("Start local service", "app.start-local")
-            service.append("Stop local service…", "app.stop-local")
-            service.append("Restart local service…", "app.restart-local")
-            menu.append_section(None, service)
-        menu.append("Quit Amplifier…", "app.quit")
-        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu))
-
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.header_bound = False
+        content = self
         self.notice = Gtk.Label(wrap=True, selectable=True, visible=False,
                                 margin_start=16, margin_end=16, margin_top=8, margin_bottom=8)
         content.append(self.notice)
@@ -86,9 +149,9 @@ class Workspace(Gtk.ApplicationWindow):
         self.retry_button.connect("clicked", lambda *_: self.view.reload())
         content.append(self.retry_button)
         if related_view is None:
-            self.view = WebKit.WebView(network_session=application.network_session(connection))
+            self.view = WebKit.WebView(network_session=application.network_session(connection), user_content_manager=WebKit.UserContentManager())
         else:
-            self.view = WebKit.WebView(related_view=related_view)
+            self.view = WebKit.WebView(related_view=related_view, user_content_manager=WebKit.UserContentManager())
         self.view.set_hexpand(True)
         self.view.set_vexpand(True)
         settings = self.view.get_settings()
@@ -98,7 +161,7 @@ class Workspace(Gtk.ApplicationWindow):
         settings.set_property("media-playback-requires-user-gesture", True)
         self.view.connect("decide-policy", self.decide_policy)
         self.view.connect("create", self.create_window)
-        self.view.connect("close", lambda *_: self.close())
+        self.view.connect("close", self.close_requested)
         self.view.connect("load-failed-with-tls-errors", self.tls_failed)
         self.view.connect("load-failed", self.load_failed)
         self.view.connect("load-changed", self.load_changed)
@@ -107,12 +170,18 @@ class Workspace(Gtk.ApplicationWindow):
         self.view.connect("permission-request", self.permission_request)
         self.view.connect("notify::title", lambda *_: self.update_title())
         content.append(self.view)
-        self.set_child(content)
-        self.connect("close-request", self.closing)
+        window.header.attach(self)
+
+    def close_requested(self, _view):
+        if len(self.window.pages) == 1:
+            self.window.close()
+        else:
+            self.show_notice("This page has finished. You can close its window when your other work is ready.")
 
     def update_title(self):
         title = self.view.get_title() or "Amplifier"
-        self.set_title(f"{self.connection.name} — {title[:180]}")
+        if self is self.window.active:
+            self.window.set_title(f"{self.connection.name} — {title[:180]}")
 
     def show_notice(self, message):
         self.notice.set_text(message)
@@ -177,6 +246,7 @@ class Workspace(Gtk.ApplicationWindow):
         return True
 
     def load_changed(self, _view, event):
+        self.window.header.navigation(self, event)
         if event == WebKit.LoadEvent.STARTED:
             self._tls_failed = False
         elif event == WebKit.LoadEvent.COMMITTED:
@@ -185,6 +255,9 @@ class Workspace(Gtk.ApplicationWindow):
             self.retry_button.set_visible(False)
 
     def web_process_terminated(self, _view, _reason):
+        self.header_bound = False
+        if self is self.window.active:
+            self.window.header.reset()
         self.show_notice("This window stopped responding. Your work stays on the computer. Reopen this window or use your browser.")
 
     def file_chooser(self, _view, request):
@@ -213,9 +286,9 @@ class Workspace(Gtk.ApplicationWindow):
             except GLib.Error:
                 request.cancel()
         if multiple:
-            dialog.open_multiple(self, None, done)
+            dialog.open_multiple(self.window, None, done)
         else:
-            dialog.open(self, None, done)
+            dialog.open(self.window, None, done)
         return True
 
     def permission_request(self, _view, request):
@@ -236,13 +309,8 @@ class Workspace(Gtk.ApplicationWindow):
                     request.allow()
                 else:
                     request.deny()
-            choose(self, offered[0], offered[1], "Allow", answer)
+            choose(self.window, offered[0], offered[1], "Allow", answer)
         return True
-
-    def closing(self, _window):
-        if self in self.owner.workspaces:
-            self.owner.workspaces.remove(self)
-        return False  # Application hold keeps service/work independent of windows.
 
 
 class Amplifier(Gtk.Application):
@@ -293,6 +361,9 @@ class Amplifier(Gtk.Application):
             "computers": self.computers,
             "new-window": self.new_window,
             "browser": self.current_browser,
+            "reload": self.reload_workspace,
+            "switch-computer": self.switch_computer,
+            "fullscreen": self.fullscreen_workspace,
             "zoom-in": lambda: self.zoom(0.1),
             "zoom-out": lambda: self.zoom(-0.1),
             "zoom-reset": lambda: self.zoom(None),
@@ -305,6 +376,10 @@ class Amplifier(Gtk.Application):
             action.connect("activate", lambda _action, _parameter, fn=callback: fn())
             self.add_action(action)
         self.set_accels_for_action("app.new-window", ["<Primary>n"])
+        self.set_accels_for_action("app.browser", ["<Primary><Shift>b"])
+        self.set_accels_for_action("app.reload", ["<Primary>r"])
+        self.set_accels_for_action("app.fullscreen", ["F11"])
+        self.set_accels_for_action("app.switch-computer", ["<Primary><Shift>k"])
         self.set_accels_for_action("app.quit", ["<Primary>q"])
         self.set_accels_for_action("app.computers", ["<Primary>comma"])
         self.set_accels_for_action("app.zoom-in", ["<Primary>plus", "<Primary>equal"])
@@ -427,12 +502,10 @@ class Amplifier(Gtk.Application):
         if connection.local and not self.local_ready:
             self.open_local(new=new, url=url)
             return
-        if self.registry.preferred != ident:
-            self.registry.preferred = ident
-            self.registry.save()
         if not new:
             for window in reversed(self.workspaces):
-                if window.connection.id == ident:
+                if window.has_connection(ident):
+                    window.select_connection(ident)
                     window.present()
                     # Ordinary reopen preserves the loaded page and unsent input.
                     if url and window.view.get_uri() != url:
@@ -456,6 +529,21 @@ class Amplifier(Gtk.Application):
         current = self.get_active_window()
         if isinstance(current, Workspace):
             current.open_in_browser()
+
+    def reload_workspace(self):
+        window = self.get_active_window()
+        if isinstance(window, Workspace):
+            window.view.reload()
+
+    def fullscreen_workspace(self):
+        window = self.get_active_window()
+        if isinstance(window, Workspace):
+            window.unfullscreen() if window.is_fullscreen() else window.fullscreen()
+
+    def switch_computer(self):
+        window = self.get_active_window()
+        if isinstance(window, Workspace):
+            window.header.open_computer_menu()
 
     def zoom(self, change):
         window = self.get_active_window()
@@ -652,6 +740,8 @@ class Amplifier(Gtk.Application):
         return False
 
     def rebuild_computers(self):
+        for window in self.workspaces:
+            window.registry_changed()
         if self.computers_window is None:
             return
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
@@ -689,6 +779,10 @@ class Amplifier(Gtk.Application):
             button = Gtk.Button(label="Open")
             button.connect("clicked", lambda _b, ident=connection.id: self.open_connection(ident))
             row.append(button)
+            default = Gtk.Button(label="Default" if self.registry.preferred == connection.id else "Make Default",
+                                 sensitive=self.registry.preferred != connection.id)
+            default.connect("clicked", lambda _b, ident=connection.id: self.make_default(ident))
+            row.append(default)
             rename = Gtk.Button(icon_name="document-edit-symbolic", tooltip_text="Rename computer")
             rename.connect("clicked", lambda _b, ident=connection.id: self.rename_computer(ident))
             row.append(rename)
@@ -703,6 +797,12 @@ class Amplifier(Gtk.Application):
         quit_button.connect("clicked", lambda *_: self.request_quit())
         box.append(quit_button)
         self.computers_window.set_child(box)
+
+    def make_default(self, ident):
+        if ident in self.registry.items and ident not in self.forgetting:
+            self.registry.preferred = ident
+            self.registry.save()
+            self.rebuild_computers()
 
     def change_startup(self, button):
         try:
@@ -750,7 +850,7 @@ class Amplifier(Gtk.Application):
     def forget_computer(self, ident):
         if ident in self.forgetting:
             return
-        if any(w.connection.id == ident for w in self.workspaces):
+        if any(w.has_connection(ident) for w in self.workspaces):
             self.error("Close this computer's windows first so unfinished input can be kept or sent.")
             return
         def answer(yes):
@@ -758,7 +858,7 @@ class Amplifier(Gtk.Application):
                 return
             if ident not in self.registry.items:
                 return
-            if any(w.connection.id == ident for w in self.workspaces):
+            if any(w.has_connection(ident) for w in self.workspaces):
                 self.error("This computer was opened again. Close its windows before forgetting it.")
                 return
             connection = self.registry.items[ident]

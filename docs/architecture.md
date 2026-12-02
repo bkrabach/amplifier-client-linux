@@ -11,9 +11,12 @@
 | Host's web client | Sign-in, chat, settings, streaming, navigation and accepted work |
 | Ubuntu/APT | Desktop package, Python, GTK, WebKit and security updates |
 
-The viewer embeds the origin's existing web client. It has no script message
-handler or execution API. Each window captures its registration; changing the
-preferred computer never retargets an existing window. Two registrations at the
+The viewer embeds the origin's existing web client. Its bounded
+[window-presentation adapter](https://github.com/microsoft/amplifier-client-web/blob/main/docs/native-window.md)
+shares the web header with GTK window controls. It has no execution API. Each page captures its registration. Switching computers retains the original
+WebView and drafts in that window; changing the preferred computer never retargets
+an existing window. Opening or managing a connection does not change the default;
+Make Default is explicit. Two registrations at the
 same origin can have separate accounts and cookie stores. A friendly name is
 not identity, and a saved address does not prove a host or account identity before
 normal TLS and sign-in. The preview does not offer address editing that could
@@ -91,3 +94,27 @@ setting is enabled. File selection and download save/cancel use GTK dialogs.
 Untrusted TLS is a load error, never an allowance. Cross-origin user links go to
 the default browser; automatic cross-origin navigation stays blocked. A web-based
 sign-in requiring cross-origin interaction can use that browser's separate session.
+
+## Integrated window header
+
+`window_presentation.py` validates only finite, bounded geometry and the current
+revision of the shared presentation protocol. `window_header.py` owns GTK
+controls, native computer menus and actual pointer-driven window movement. The
+web client owns layout, theme and control exclusion from draggable regions.
+Native controls respect the desktop's decoration placement. Fullscreen hides
+window controls; keyboard commands remain available.
+
+WebKitGTK omits frame identity from script-message callbacks. The native handler
+therefore exists only in a named isolated content world. Its injected relay runs
+in the bound top frame only; page code receives a presentation facade, never
+the handler, registry, credentials or service authority. Navigation and switching
+clear the old revision and drag regions. Messages from inactive pages, old
+revisions or unbound origins have no effect. Invalid current geometry restores
+the native titlebar. Older hosts and failed pages keep that usable fallback.
+
+The supported web header replaces the titlebar row after a valid layout. GTK's
+window controls overlay the reserved area; only validated empty header regions
+can begin native movement or maximize. Page and native controls never share an
+action target. The native computer menu keeps New Window and Open in Default
+Browser available without another toolbar. Ctrl+Shift+K opens computer selection;
+Ctrl+Shift+B opens the current destination in the default browser.
