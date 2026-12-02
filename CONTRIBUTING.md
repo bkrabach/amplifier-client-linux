@@ -27,6 +27,18 @@ sessions. It never uses an installed Amplifier service, changes trust, or calls 
 model. File/clipboard chooser answers are controlled fixture inputs. A real
 desktop acceptance remains separate.
 
+To pair the actual production web header with GTK, start
+`node tests/native-window-browser.mjs --serve` in the selected canonical web
+checkout. It prints its loopback URL and source record; no native receiver is
+simulated. Supply that URL as `AMPLIFIER_NATIVE_HEADER_URL` and its separately
+recorded source file as `AMPLIFIER_WEB_SOURCE_RECORD`, then use the Xvfb/D-Bus
+command above with `-p native_web_header.py`. The check covers actual window
+clearance, 200% WebKit zoom, keyboard menu entry and retained computer views.
+Stop the owned fixture server afterward. `AMPLIFIER_TEST_ARTIFACTS` optionally
+saves finite geometry and screenshots using an already installed Pillow. For
+Xvfb screenshots, `GSK_RENDERER=cairo` selects the fixture's software renderer;
+actual desktop compositor acceptance remains separate.
+
 On a clean Ubuntu 24.04 machine, build/install the preview package so its
 application-specific AppArmor profile permits WebKit to create its sandbox. For
 source tests after that installation, run the native command through

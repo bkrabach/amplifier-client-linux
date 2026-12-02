@@ -167,6 +167,63 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertIn("session=owned-fixture", js(reopened.view, "document.cookie"))
         self.local.stop.assert_not_called()
 
+    def test_native_header_handshake_switching_and_frame_isolation(self):
+        first = self.window()
+        spin(lambda: js(first.view, "!!window.amplifierWindow?.getState()"))
+        state = js(first.view, "amplifierWindow.getState()")
+        self.assertEqual(state["computerName"], first.connection.name)
+        self.assertFalse(first.header.integrated)  # Older pages keep normal OS chrome.
+        self.assertTrue(first.header.fallback.get_visible())
+        first.header.title.popup()
+        spin(lambda: first.header.title.get_popover() is not None)
+        first.header.title.get_popover().popdown()
+        js(first.view, """window.layout = () => {const s=amplifierWindow.getState();
+          amplifierWindow.postMessage({version:1,type:'layout',revision:s.revision,
+            viewport:{width:innerWidth,height:innerHeight},dragRegions:s.rect?[s.rect]:[],background:'#102030'});};
+          addEventListener('amplifier-window-changed',layout);layout();true""")
+        spin(lambda: first.header.integrated)
+        self.assertFalse(first.header.fallback.get_visible())
+        self.assertTrue(first.header.regions)
+        self.assertEqual(js(first.view, "typeof window.webkit?.messageHandlers?.amplifierWindow"), "undefined")
+        js(first.view, "document.body.insertAdjacentHTML('beforeend','<iframe id=child src=\"/\"></iframe>');true")
+        spin(lambda: js(first.view, "child.contentDocument?.readyState === 'complete'"))
+        self.assertEqual(js(first.view, "typeof child.contentWindow.amplifierWindow"), "undefined")
+        self.assertEqual(js(first.view, "typeof child.contentWindow.webkit?.messageHandlers?.amplifierWindow"), "undefined")
+        js(first.view, "draft.value='keep first draft';document.cookie='first=only';true")
+        original_view = first.view
+        other = Connection.create("Other computer", self.address, local=True, retained_local_http=True)
+        self.app.registry.items[other.id] = other
+        preferred = self.app.registry.preferred
+        first.select_connection(other.id)
+        spin(lambda: not first.view.is_loading() and first.view.get_title() == 'Workspace fixture')
+        self.assertEqual(js(first.view, 'draft.value'), '')
+        self.assertNotIn('first=only', js(first.view, 'document.cookie'))
+        js(first.view, "draft.value='keep second draft';true")
+        first.select_connection(first._initial_connection.id)
+        self.assertIs(first.view, original_view)
+        self.assertEqual(js(first.view, 'draft.value'), 'keep first draft')
+        self.assertEqual(self.app.registry.preferred, preferred)
+        self.assertTrue(first.has_connection(other.id))
+        first.pages[other.id].close_requested(first.pages[other.id].view)
+        self.assertIn(first, self.app.workspaces)
+        self.assertEqual(js(first.view, "draft.value"), "keep first draft")
+        self.app.make_default(other.id)
+        self.assertEqual(self.app.registry.preferred, other.id)
+        self.assertEqual(first.connection.id, first._initial_connection.id)
+        first.view.set_zoom_level(2)
+        spin(lambda: js(first.view, 'amplifierWindow.getState().scale') == 2)
+        spin(lambda: first.header.integrated)
+        # Stale documents/geometry cannot open a menu or alter the current state.
+        revision = first.header.state['revision']
+        js(first.view, "amplifierWindow.postMessage({version:1,type:'computers',revision:0,anchor:{x:0,y:0,width:20,height:20}});true")
+        self.assertIsNone(first.header.popover)
+        self.assertEqual(first.header.state['revision'], revision)
+        # Invalid current geometry returns both owners to the native fallback.
+        js(first.view, "amplifierWindow.postMessage({version:1,type:'layout',revision:amplifierWindow.getState().revision});true")
+        spin(lambda: not first.header.integrated)
+        spin(lambda: js(first.view, 'amplifierWindow.getState()') is None)
+        self.assertTrue(first.header.fallback.get_visible())
+
     def test_external_navigation_stays_outside_this_computer(self):
         window = self.window()
         # A real engine navigation without a user gesture must not launch a browser.
@@ -255,13 +312,13 @@ class NativeWorkspaceTest(unittest.TestCase):
             def open_finish(self, _):
                 return Gio.File.new_for_path(str(chosen))
         with patch("amplifier_desktop.ui.Gtk.FileDialog", Chooser):
-            self.assertTrue(window.file_chooser(window.view, request))
+            self.assertTrue(window.active.file_chooser(window.view, request))
         request.select_files.assert_called_once_with([str(chosen)])
         request.cancel.assert_not_called()
         # This is the adapter callback, not a claim that a real person selected it.
         with patch.object(Chooser, "open_finish", side_effect=GLib.Error("cancelled")), \
                 patch("amplifier_desktop.ui.Gtk.FileDialog", Chooser):
-            window.file_chooser(window.view, request)
+            window.active.file_chooser(window.view, request)
         request.cancel.assert_called_once()
 
     def test_real_file_input_receives_only_the_chosen_file(self):
@@ -332,7 +389,7 @@ class NativeWorkspaceTest(unittest.TestCase):
     def test_unknown_permission_refused_and_browser_escape_keeps_destination(self):
         window = self.window()
         request = Mock()
-        self.assertTrue(window.permission_request(window.view, request))
+        self.assertTrue(window.active.permission_request(window.view, request))
         request.deny.assert_called_once()
         request.allow.assert_not_called()
         window.open_in_browser()

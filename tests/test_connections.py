@@ -51,7 +51,11 @@ class ConnectionsTest(unittest.TestCase):
         self.assertFalse(first.owns("https://two.example/chat/123"))
         self.assertFalse(first.owns("https://one.example.evil/"))
         self.assertFalse(first.owns("https://one.example:444/"))
-        self.assertEqual(registry.preferred, second.id)
+        self.assertEqual(registry.preferred, first.id)
+        self.assertEqual(Connections(self.directory).preferred, first.id)
+        registry.preferred = second.id
+        registry.save()
+        self.assertEqual(Connections(self.directory).preferred, second.id)
         self.assertEqual(registry.items[first.id].id, first.id)
 
     def test_two_accounts_at_one_address_have_distinct_registration_ids(self):
