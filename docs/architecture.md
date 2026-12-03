@@ -62,7 +62,10 @@ The application menu and native tray reopen the workspace after all windows clos
 The tray uses Gio's existing D-Bus connection; desktops without a tray retain the
 same controls in Computers. A bound local service is passively observed every
 30 seconds, never started by a background launch. Unchanged status does not
-rebuild controls. Local setup enables the native XDG background entry for a fresh
+rebuild controls. A passive status read never takes the lifecycle action's busy
+state: an explicit Open is admitted once and the existing service lock serializes
+it behind the read. Its outcome supersedes that read, including a late callback.
+Local setup enables the native XDG background entry for a fresh
 installation only; an existing disabled or externally managed entry is preserved.
 The visible startup choice controls this native entry, not the service owner's
 separate sign-in preference. Remote-only use creates no local startup entry.
