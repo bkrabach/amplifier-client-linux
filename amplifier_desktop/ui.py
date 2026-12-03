@@ -332,6 +332,7 @@ class Amplifier(Gtk.Application):
         self.local_managed = False
         self.local_ready = False
         self.local_busy = False
+        self._local_observation = None
         self.setup_busy = False
         self.local_status = "Connect a computer"
         self._presented_status = None
@@ -413,11 +414,13 @@ class Amplifier(Gtk.Application):
         # Sign-in startup is passive. Only an already bound local installation
         # is observed; a remote connection never grants lifecycle authority.
         saved = next((item for item in self.registry.items.values() if item.local and item.binding), None)
-        if saved is None or self.local_busy or self.setup_busy:
+        if saved is None or self._local_observation is not None or self.local_busy or self.setup_busy:
             return GLib.SOURCE_CONTINUE
-        self.local_busy = True
+        observation = self._local_observation = object()
         def done(value, error):
-            self.local_busy = False
+            if self._local_observation is not observation:
+                return
+            self._local_observation = None
             if error:
                 self.local_ready = False
                 self.present_status("Local connection needs attention")
@@ -571,6 +574,9 @@ class Amplifier(Gtk.Application):
             return
         existing = next((x for x in self.registry.items.values() if x.local), None)
         self.local.expected_binding = existing.binding if existing else None
+        # A passive read must not consume an explicit Open. The adapter's lock
+        # serializes the accepted action; its result supersedes the earlier read.
+        self._local_observation = None
         self.local_busy = True
         self.present_status("Opening Amplifier…")
         def done(value, error):
@@ -619,6 +625,7 @@ class Amplifier(Gtk.Application):
             self.error("Install the complete Amplifier Ubuntu package to use this computer. You can still add another computer.")
             return
         self.setup_busy = True
+        self._local_observation = None
         self.setup_needs_attention = False
         self.setup_message = "Installing Amplifier. Keep the app running until setup finishes."
         self.computers()
@@ -702,6 +709,7 @@ class Amplifier(Gtk.Application):
             if not yes:
                 return
             self.local_busy = True
+            self._local_observation = None
             self.present_status("Stopping Amplifier…" if command == "stop" else "Restarting Amplifier…")
             def done(value, error):
                 self.local_busy = False

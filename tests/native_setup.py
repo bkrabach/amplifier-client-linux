@@ -51,7 +51,8 @@ class NativeSetupTest(unittest.TestCase):
         self.app.register(None)
 
     def tearDown(self):
-        spin(lambda: not self.app.setup_busy and not self.app.local_busy)
+        spin(lambda: not self.app.setup_busy and not self.app.local_busy
+             and self.app._local_observation is None)
         for window in list(self.app.get_windows()):
             window.destroy()
         self.app.tray.close()
@@ -134,7 +135,7 @@ class NativeSetupTest(unittest.TestCase):
         self.app.register_local(self.state)
         with patch.object(self.app.local, "start") as start:
             self.app.observe_local()
-            spin(lambda: not self.app.local_busy)
+            spin(lambda: self.app._local_observation is None)
         start.assert_not_called()
         self.assertTrue(self.app.local_managed)
         self.assertTrue(self.app.local_ready)
@@ -145,6 +146,69 @@ class NativeSetupTest(unittest.TestCase):
             self.app.observe_local()
         observe.assert_not_called()
         self.assertIsNone(self.app.startup.enabled())
+
+    def test_one_open_during_passive_observation_starts_and_opens_once(self):
+        self.app.local = LocalService(self.installed)
+        self.app.register_local(self.state)
+        stopped = {**self.state, "ok": False, "service": {"registered": True, "ready": False,
+                   "health": {"service": "stopped"}}}
+        entered, release = threading.Event(), threading.Event()
+        commands = []
+        running = False
+
+        def command(args, **_kwargs):
+            nonlocal running
+            commands.append(args)
+            if args == ["service", "start", "--json"]:
+                running = True
+                return None
+            self.assertEqual(args, ["--consumer-setup-observe"])
+            if len(commands) == 1:
+                entered.set()
+                if not release.wait(10):
+                    raise AssertionError("The test did not release its passive observation")
+            return self.state if running else stopped
+
+        with patch.object(self.app.local, "_command", side_effect=command), \
+                patch.object(self.app, "error") as error, patch.object(self.app, "quit") as quit_app:
+            try:
+                self.app.observe_local()
+                spin(entered.is_set)
+                self.assertFalse(self.app.local_busy)
+                self.app.activate()
+                self.app.activate()
+                self.app.observe_local()
+                self.assertTrue(self.app.local_busy)
+                self.app.request_quit()
+                error.assert_called_once()
+                quit_app.assert_not_called()
+                self.assertEqual(len(commands), 1)
+            finally:
+                release.set()
+            spin(lambda: not self.app.local_busy and len(self.app.workspaces) == 1)
+            window = self.app.workspaces[0]
+            spin(lambda: window.view.get_title() == "Workspace fixture")
+        self.assertEqual(commands.count(["service", "start", "--json"]), 1)
+        self.assertTrue(self.app.local_ready)
+        self.assertTrue(self.app.local_managed)
+        self.assertIsNone(self.app.startup.enabled())
+
+    def test_late_passive_result_does_not_replace_explicit_start_outcome(self):
+        self.app.local = LocalService(self.installed)
+        self.app.register_local(self.state)
+        pending = []
+        with patch.object(self.app, "background", side_effect=lambda work, done: pending.append(done)):
+            self.app.observe_local()
+            self.app.open_local()
+        self.assertEqual(len(pending), 2)
+        pending[1](self.state, None)
+        self.assertTrue(self.app.local_ready)
+        self.assertEqual(len(self.app.workspaces), 1)
+        pending[0](None, ValueError("Earlier observation failed"))
+        self.assertTrue(self.app.local_ready)
+        self.assertEqual(self.app.local_status, "Running on this computer")
+        self.assertFalse(self.app.local_busy)
+        self.assertIsNone(self.app._local_observation)
 
     def test_actual_dbus_status_menu_and_action_routing(self):
         spin(lambda: self.app.tray.connection is not None)
