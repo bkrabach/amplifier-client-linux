@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.1.2
+
+The minimize, maximize and close buttons stay visible when the web workspace and
+Ubuntu desktop use different light or dark appearances. Their native placement
+and the workspace's usable width are unchanged.
+
 ## 0.1.1
 
 Opening Amplifier during a background service check now starts the local service

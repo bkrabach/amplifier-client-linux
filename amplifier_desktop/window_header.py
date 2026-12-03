@@ -244,7 +244,10 @@ class WindowHeader:
         if color:
             rgb = tuple(int(color[i:i+2], 16) for i in (1, 3, 5))
             foreground = "#FFFFFF" if sum(n*w for n,w in zip(rgb, (.2126,.7152,.0722))) < 140 else "#111111"
-            self.css.load_from_data(f".{self.style_class} {{ background: {color}; color: {foreground}; }}".encode())
+            # GTK themes give title buttons their own foreground. Keep their
+            # symbolic icons readable when the web header uses another scheme.
+            self.css.load_from_data((f".{self.style_class} {{ background: {color}; color: {foreground}; }}"
+                                     f".{self.style_class} button {{ color: inherit; }}").encode())
         else:
             self.css.load_from_data(b"")
         self.set_integrated(True)
