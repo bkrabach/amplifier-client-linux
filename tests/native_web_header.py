@@ -141,6 +141,27 @@ class NativeWebHeaderTest(unittest.TestCase):
         x, y, width, height = (int(values[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
         ImageGrab.grab(bbox=(x, y, x + width, y + height), xdisplay=os.environ["DISPLAY"]).save(out / name)
 
+    def control_contrast(self, window, background):
+        def luminance(channels):
+            linear = [c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in channels]
+            return sum(c * weight for c, weight in zip(linear, (.2126, .7152, .0722)))
+        surface = luminance([int(background[i:i+2], 16) / 255 for i in (1, 3, 5)])
+        colors = []
+        for control in window.header.controls:
+            button = control.get_first_child()
+            while button:
+                image = button.get_child()
+                for widget in (button, image):
+                    rgba = widget.get_color()
+                    ink = luminance((rgba.red, rgba.green, rgba.blue))
+                    contrast = (max(ink, surface) + .05) / (min(ink, surface) + .05)
+                    colors.append({"widget": widget.get_css_name(), "foreground": rgba.to_string(),
+                                   "contrast": contrast})
+                    self.assertGreaterEqual(contrast, 4.5, "Native title button disappears into the web header")
+                button = button.get_next_sibling()
+        self.assertTrue(colors)
+        return colors
+
     @staticmethod
     def window_id(window):
         return subprocess.check_output(["xdotool", "search", "--name", "^" + re.escape(window.get_title()) + "$"],
@@ -197,6 +218,17 @@ class NativeWebHeaderTest(unittest.TestCase):
         self.assertLessEqual(self.report["geometry"]["normal"]["nativePageY"], 6,
                              "Integrated header must not leave a blank native titlebar row")
         self.report["cases"].append("Real production layout handshake removes the fallback title row; controls and drag zones do not overlap")
+
+        for scheme, background in [("light", "#FFFFF7"), ("dark", "#202629")]:
+            js(window.view, f"document.querySelector('#amp-one').dataset.themeScheme={json.dumps(scheme)};"
+               f"document.querySelector('.a-work-header').style.backgroundColor={json.dumps(background)};true")
+            spin(lambda: any(m["envelope"].get("message", {}).get("background") == background for m in messages))
+            self.report["geometry"][scheme] = self.geometry(window)
+            self.report.setdefault("nativeColors", {})[scheme] = self.control_contrast(window, background)
+            self.screenshot(window, "gtk-production-header-" + scheme + ".png")
+        js(window.view, "delete document.querySelector('#amp-one').dataset.themeScheme;"
+           "document.querySelector('.a-work-header').style.backgroundColor='';true")
+        self.report["cases"].append("Native buttons and symbolic icons contrast with both light and dark web headers, independently of the desktop theme")
 
         window.view.set_zoom_level(2)
         spin(lambda: js(window.view, "amplifierWindow.getState()?.scale") == 2)
