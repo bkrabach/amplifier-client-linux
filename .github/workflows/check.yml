@@ -27,7 +27,7 @@ jobs:
           /usr/bin/python3 scripts/package.py
           /usr/bin/python3 scripts/check_package.py dist
       - name: Install the owned preview on this disposable runner
-        run: sudo apt-get install -y ./dist/amplifier-desktop_0.1.1_all.deb
+        run: sudo apt-get install -y ./dist/amplifier-desktop_0.1.2_all.deb
       - name: Actual native workspace with the packaged sandbox permission
         run: xvfb-run -a dbus-run-session -- aa-exec -p amplifier-desktop -- /usr/bin/python3 -m unittest discover -s tests -p native_workspace.py -v
       - name: Native first-run setup and tray in a separate GTK process

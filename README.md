@@ -14,7 +14,7 @@ On Ubuntu 24.04, build the package using [the contributor instructions](CONTRIBU
 then install the resulting file:
 
 ```sh
-sudo apt install ./dist/amplifier-desktop_0.1.1_all.deb
+sudo apt install ./dist/amplifier-desktop_0.1.2_all.deb
 ```
 
 Open **Amplifier** from Applications. Choose **Open this computer** for an existing
