@@ -8,7 +8,11 @@ Terminal=false
 Categories=Office;
 StartupNotify=true
 StartupWMClass=io.github.bkrabach.Amplifier
-Actions=NewWindow;Computers;
+Actions=NewWindow;Settings;Computers;
+
+[Desktop Action Settings]
+Name=Settings
+Exec=amplifier-desktop --settings
 
 [Desktop Action NewWindow]
 Name=New window

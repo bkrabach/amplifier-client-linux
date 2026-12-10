@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -13,10 +14,22 @@ class LocalServiceTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.launcher = self.root / "bin/amplifier"
+        self.launcher.parent.mkdir()
+        self.launcher.write_text("#!/bin/sh\nexit 0\n")
+        self.launcher.chmod(0o700)
+        self.record()
         self.service = LocalService(self.root)
-        self.service.launcher.parent.mkdir()
-        self.service.launcher.write_text("#!/bin/sh\nexit 0\n")
-        self.service.launcher.chmod(0o700)
+
+    def record(self, **changes):
+        value = {"schemaVersion": 1, "kind": "packaged-posix-host", "phase": "complete",
+                 "root": str(self.root), "home": str(self.root / "app"),
+                 "launcher": str(self.launcher),
+                 "launcherSha256": hashlib.sha256(self.launcher.read_bytes()).hexdigest(), **changes}
+        path = self.root / "consumer-installation.json"
+        path.write_text(json.dumps(value))
+        path.chmod(0o600)
+        return path
 
     def state(self, ready=True, **changes):
         value = {"schemaVersion": 1, "ok": ready, "root": str(self.root),
@@ -121,7 +134,78 @@ class LocalServiceTest(unittest.TestCase):
 
     def test_actual_launcher_argv_and_empty_stop_output(self):
         self.service.launcher.write_text("#!/bin/sh\n[ \"$1\" = service ] && [ \"$2\" = stop ] && [ \"$#\" = 2 ]\n")
+        self.record()
         self.service._command(["service", "stop"], structured=False)
+
+    def test_current_and_legacy_names_come_only_from_record(self):
+        self.assertEqual(self.service.launcher, self.launcher)
+        old = self.launcher.with_name("amplifier-unified")
+        old.write_bytes(self.launcher.read_bytes())
+        old.chmod(0o700)
+        # Both names may exist. Only the private record selects one.
+        self.record(launcher=str(old))
+        self.assertEqual(self.service.launcher, old)
+        old.unlink()
+        with patch("subprocess.Popen") as run, self.assertRaises(OSError):
+            self.service.observe()
+        run.assert_not_called()
+        self.assertTrue(self.launcher.exists())
+
+    def test_missing_foreign_or_changed_record_never_tries_another_command(self):
+        for changes in [{"launcher": "/usr/bin/python3"}, {"root": "/another"},
+                        {"phase": "prepared"}, {"launcherSha256": "0" * 64}]:
+            with self.subTest(changes=changes):
+                self.record(**changes)
+                with patch("subprocess.Popen") as run, self.assertRaises(ValueError):
+                    self.service.observe()
+                run.assert_not_called()
+        self.record().unlink()
+        self.assertFalse(self.service.available())
+        self.assertIsNotNone(self.service.issue)
+
+    def test_record_alias_and_public_permissions_refuse_without_repair(self):
+        path = self.record()
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            self.service.observe()
+        path.unlink()
+        path.symlink_to(self.launcher)
+        with self.assertRaises(OSError):
+            self.service.observe()
+        self.assertTrue(path.is_symlink())
+
+    def test_default_roots_are_discovered_without_choosing_between_installations(self):
+        with patch("pathlib.Path.home", return_value=self.root):
+            service = LocalService()
+            self.assertEqual(service.root, self.root / ".local/share/amplifier")
+            self.assertFalse(service.available())
+            self.assertIsNone(service.issue)
+            legacy = self.root / ".local/share/amplifier-unified"
+            legacy.mkdir(parents=True)
+            self.assertEqual(service.root, legacy)
+            (legacy.parent / "amplifier").mkdir()
+            self.assertFalse(service.available())
+            self.assertIn("More than one", service.issue)
+
+    def test_maintenance_is_one_canonical_request_and_preserves_unknown_receipt(self):
+        unknown = {"ok": False, "status": "unknown", "accepted": None, "completed": False,
+                   "id": "original-request", "message": "Read service status before trying again."}
+        for action, command in [("check", ["update", "--check", "--json"]),
+                                ("update", ["update", "--json"]),
+                                ("status", ["service", "status", "--json"])]:
+            with self.subTest(action=action), patch.object(self.service, "_command", side_effect=[self.state(), unknown]) as run:
+                self.assertEqual(self.service.maintenance(action), unknown)
+                self.assertEqual([call.args[0] for call in run.call_args_list], [["--consumer-setup-observe"], command])
+
+    def test_stopped_updates_need_start_and_repair_is_not_a_service_update(self):
+        for action in ("check", "update"):
+            with patch.object(self.service, "_command", return_value=self.state(False)) as run:
+                with self.assertRaisesRegex(ValueError, "Start Amplifier"):
+                    self.service.maintenance(action)
+                self.assertEqual(run.call_count, 1)
+        with patch.object(self.service, "_command") as run, self.assertRaises(ValueError):
+            self.service.maintenance("repair")
+        run.assert_not_called()
 
     def test_bound_identity_changes_are_refused_before_lifecycle_effect(self):
         original = self.state()

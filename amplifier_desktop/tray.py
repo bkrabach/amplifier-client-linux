@@ -40,8 +40,8 @@ XML = """<node>
 
 
 class Tray:
-    def __init__(self, activate, computers, invoke):
-        self.activate, self.computers, self.invoke = activate, computers, invoke
+    def __init__(self, activate, settings, invoke):
+        self.activate, self.settings, self.invoke = activate, settings, invoke
         self.name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
         self.connection = None
         self.objects = []
@@ -73,15 +73,15 @@ class Tray:
                         GLib.Variant("(s)", (self.name,)), None, Gio.DBusCallFlags.NONE, 5000, None,
                         finished)
 
-    def update(self, status, *, managed, busy):
+    def update(self, status, *, managed, busy, state="unknown"):
         self.status = status
         self.rows = {
             1: (status, False, None),
             2: ("Open Amplifier", True, "open"),
-            3: ("Computers", True, "computers"),
-            4: ("Start local service", managed and not busy, "start-local"),
-            5: ("Stop local service…", managed and not busy, "stop-local"),
-            6: ("Restart local service…", managed and not busy, "restart-local"),
+            3: ("Settings…", True, "settings"),
+            4: ("Start Amplifier", managed and not busy and state == "stopped", "start-local"),
+            5: ("Stop Amplifier…", managed and not busy and state == "running", "stop-local"),
+            6: ("Restart Amplifier…", managed and not busy and state == "running", "restart-local"),
             7: ("Quit Amplifier…", not busy, "quit"),
         }
         self.revision += 1
@@ -113,7 +113,7 @@ class Tray:
         if row and row[1] and event == "clicked":
             def dispatch():
                 if row[2] == "open": self.activate()
-                elif row[2] == "computers": self.computers()
+                elif row[2] == "settings": self.settings()
                 else: self.invoke(row[2])
                 return GLib.SOURCE_REMOVE
             GLib.idle_add(dispatch)
@@ -122,7 +122,7 @@ class Tray:
         args = parameters.unpack()
         if interface == ITEM:
             if method == "Activate": self.activate()
-            elif method == "SecondaryActivate": self.computers()
+            elif method == "SecondaryActivate": self.settings()
             invocation.return_value(None)
             return
         if method == "GetLayout":

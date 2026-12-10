@@ -87,3 +87,38 @@ after WebKit repainted at 200%. The explicit software-renderer fixture paints
 them correctly. That is scoped test evidence, not a product graphics override;
 the ordinary physical-desktop compositor path remains to be qualified before
 calling the Ubuntu visual behavior released.
+
+## Native Settings and lifecycle parity
+
+Local Ubuntu ARM64 source qualification passes 47 unit cases, 16 actual
+GTK/setup/tray cases and 15 actual WebKit workspace cases. The desktop entry
+also passes `desktop-file-validate`. Settings remains accessible with no local
+service; observed running, stopped, unknown and busy states control lifecycle
+actions. Current and legacy launcher names round-trip without migration, and
+only the private installation record selects the command.
+
+The real WebKit case opens Settings with the existing registration's cookie
+session, preserves the work draft and Settings edits, focuses a retained inactive
+computer page, and keeps a former Settings window's new work untouched. Maintenance
+checks distinguish accepted, unknown and completed outcomes, require a status
+read before another action, refresh changed component evidence even with the same
+status title, and retain stopped preference across explicit external repair
+recovery. The existing fixed setup adapter is exercised with synthetic results.
+
+All local runs passed; intermediate runs remain retained. Final setup checks
+were repeated only for the subsequent request/status and uncertain-repair
+presentation changes. One additional failed-Open check confirms that stale ready
+state becomes unknown, without a repeated command. The unit and WebKit results are reused for their unchanged
+affected paths. GTK deprecation and transient accessibility/D-Bus shutdown
+warnings are retained in the logs. The existing clipboard case passed on this
+run; its previously documented intermittent behavior is not declared repaired.
+No package installation, live service, trust change, credential or model call was
+performed. This is local source/fixture evidence, not integrated package, physical
+desktop, x86-64 or release acceptance. Actual OS dependency delivery remains the
+separate integrated-installer qualification.
+
+The final native-mode adjustment routes every explicit Repair through the
+installed Setup owner with `--native-client`, rather than the service CLI's
+browser-mode repair path. The affected local-service cases and five native
+Settings cases pass after that correction; both healthy and damaged commands use
+the same Setup owner and preserve saved identity and stopped preference.

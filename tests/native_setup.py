@@ -1,5 +1,6 @@
 """Native setup adapter in its own GTK process; no real service is installed."""
 from http.server import ThreadingHTTPServer
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -13,7 +14,7 @@ from amplifier_desktop.local_service import LocalService
 from amplifier_desktop.setup import Setup
 from amplifier_desktop.startup import Startup
 from amplifier_desktop.tray import ITEM, MENU
-from amplifier_desktop.ui import Amplifier, Gio, GLib
+from amplifier_desktop.ui import Amplifier, Gio, GLib, SETTINGS_GROUPS
 from native_workspace import Handler, spin
 
 
@@ -38,6 +39,11 @@ class NativeSetupTest(unittest.TestCase):
                                  "assert sys.argv[1:] == ['--consumer-setup-observe']\n"
                                  "print((p/'state.json').read_text())\n")
         self.launcher.chmod(0o700)
+        record = {"schemaVersion": 1, "kind": "packaged-posix-host", "phase": "complete",
+                  "root": str(self.installed), "home": self.state["home"], "launcher": str(self.launcher),
+                  "launcherSha256": hashlib.sha256(self.launcher.read_bytes()).hexdigest()}
+        (self.installed / "consumer-installation.json").write_text(json.dumps(record))
+        (self.installed / "consumer-installation.json").chmod(0o600)
         self.bootstrap = self.root / "amplifier-setup"
         self.bootstrap.write_text("#!/usr/bin/python3\nimport pathlib,sys\np=pathlib.Path(__file__).parent\n"
                                  "assert sys.argv[1:] == ['--yes','--json','--no-open','--native-client']\n"
@@ -66,8 +72,8 @@ class NativeSetupTest(unittest.TestCase):
     def test_first_run_calls_real_bootstrap_observes_registers_and_opens_workspace(self):
         self.app.activate()
         self.assertTrue(self.app.computers_window.get_visible())
-        self.assertEqual(self.app.computers_window.get_child().get_first_child().get_label(), "Install Amplifier")
-        self.app.computers_window.get_child().get_first_child().emit("clicked")
+        self.assertEqual(self.app.settings_pages["computers"].get_first_child().get_label(), "Install Amplifier")
+        self.app.settings_pages["computers"].get_first_child().emit("clicked")
         spin(lambda: not self.app.setup_busy and len(self.app.workspaces) == 1)
         window = self.app.workspaces[0]
         spin(lambda: window.view.get_title() == "Workspace fixture")
@@ -107,7 +113,7 @@ class NativeSetupTest(unittest.TestCase):
             run.assert_called_once()
         self.assertEqual(self.app.registry.items, {})
         self.assertIsNone(self.app.startup.enabled())
-        self.assertEqual(self.app.computers_window.get_child().get_first_child().get_label(), "Check setup")
+        self.assertEqual(self.app.settings_pages["computers"].get_first_child().get_label(), "Check setup")
 
     def test_wrong_installed_binding_never_opens_or_saves(self):
         result = {**self.state, "home": str(self.installed / "unexpected")}
@@ -221,11 +227,14 @@ class NativeSetupTest(unittest.TestCase):
                      GLib.VariantType.new(signature), Gio.DBusCallFlags.NONE, 5000, None, finish)
             spin(lambda: replies)
             return replies[0].unpack()
-        self.app.tray.update("Local service stopped", managed=True, busy=False)
+        self.app.tray.update("Local service stopped", managed=True, busy=False, state="stopped")
         value = call("/Menu", MENU, "GetLayout", GLib.Variant("(iias)", (0, -1, [])), "(u(ia{sv}av))")
         labels = {row[0]: row[1] for row in value[1][2]}
         self.assertEqual(labels[1]["label"], "Local service stopped")
         self.assertTrue(labels[4]["enabled"])
+        self.assertFalse(labels[5]["enabled"])
+        self.assertFalse(labels[6]["enabled"])
+        self.assertEqual(labels[3]["label"], "Settings…")
         with patch.object(self.app.tray, "invoke") as invoke:
             call("/Menu", MENU, "Event", GLib.Variant("(isvu)", (4, "clicked", GLib.Variant("s", ""), 0)), "()")
             spin(lambda: invoke.called)
@@ -237,6 +246,141 @@ class NativeSetupTest(unittest.TestCase):
         tooltip = call("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get",
                        GLib.Variant("(ss)", (ITEM, "ToolTip")), "(v)")
         self.assertEqual(tooltip[0][-1], "Installing Amplifier…")
+
+    def test_settings_six_groups_remain_available_without_service(self):
+        with patch.object(self.local, "observe") as observe, patch.object(self.local, "start") as start, \
+                patch.object(self.app.setup, "run") as setup:
+            self.app.activate_action("settings", None)
+            self.assertTrue(self.app.computers_window.get_visible())
+            self.assertEqual(set(self.app.settings_pages), set(SETTINGS_GROUPS))
+            for group in SETTINGS_GROUPS:
+                self.app.settings(group)
+                self.assertEqual(self.app.settings_stack.get_visible_child_name(), group)
+            observe.assert_not_called()
+            start.assert_not_called()
+            setup.assert_not_called()
+        self.assertTrue(self.app.tray.rows[3][1])
+        self.assertFalse(any(self.app.tray.rows[i][1] for i in (4, 5, 6)))
+
+    def test_settings_damaged_local_command_offers_explicit_installer_repair(self):
+        self.app.local = LocalService(self.installed)
+        self.app.register_local(self.state)
+        self.app.local_managed = True
+        self.app.local_state = "stopped"
+        self.launcher.write_text("broken launcher")
+        self.app.settings("updates")
+        self.assertIn("changed", self.app.local.issue)
+        page = self.app.settings_pages["updates"]
+        buttons = []
+        child = page.get_first_child()
+        while child:
+            if hasattr(child, "get_label"):
+                buttons.append(child)
+            child = child.get_next_sibling()
+        repair = next(button for button in buttons if button.get_label() == "Repair Amplifier…")
+        self.assertTrue(repair.get_sensitive())
+        unknown = {"schemaVersion": 1, "ok": False, "status": "unknown", "message": "Keep the original repair for inspection."}
+        with patch("amplifier_desktop.ui.choose", side_effect=lambda _p, _t, _d, _a, answer: answer(True)), \
+                patch.object(self.app.setup, "run", return_value=unknown) as run, \
+                patch.object(self.app.local, "start") as start:
+            repair.emit("clicked")
+            spin(lambda: not self.app.setup_busy)
+            run.assert_called_once_with(make_private=False, repair=True, home=self.state["home"], no_start=True)
+
+            start.assert_not_called()
+        self.assertEqual(self.app.setup_message, unknown["message"])
+        self.assertTrue(self.app.setup_repair)
+        self.assertTrue(self.app.setup_needs_attention)
+        self.assertEqual(self.app.local_state, "unknown")
+        # Explicitly checking the original setup keeps its stopped preference,
+        # even though the current outcome can no longer be called stopped.
+        with patch.object(self.app.setup, "run", return_value=unknown) as run:
+            self.app.install_local(repair=self.app.setup_repair)
+            spin(lambda: not self.app.setup_busy)
+            run.assert_called_once_with(make_private=False, repair=True, home=self.state["home"], no_start=True)
+
+    def test_settings_repair_uses_native_setup_even_with_valid_installed_command(self):
+        self.app.local = LocalService(self.installed)
+        self.app.register_local(self.state)
+        self.app.local_managed = self.app.local_ready = True
+        self.app.local_state = "running"
+        unknown = {"schemaVersion": 1, "ok": False, "status": "unknown", "message": "Observe the original repair."}
+        with patch("amplifier_desktop.ui.choose", side_effect=lambda _p, _t, _d, _a, answer: answer(True)), \
+                patch.object(self.app.setup, "run", return_value=unknown) as setup, \
+                patch.object(self.app.local, "maintenance") as service:
+            self.app.run_maintenance("repair")
+            spin(lambda: not self.app.setup_busy)
+            setup.assert_called_once_with(make_private=False, repair=True, home=self.state["home"], no_start=False)
+            service.assert_not_called()
+        self.assertEqual(self.app.setup_message, unknown["message"])
+        self.assertFalse(self.app.local_ready)
+        self.assertEqual(self.app.local_state, "unknown")
+
+    def test_tray_running_unknown_and_busy_states_never_claim_a_stopped_service(self):
+        for state, enabled in [("running", [False, True, True]),
+                               ("stopped", [True, False, False]),
+                               ("unknown", [False, False, False])]:
+            self.app.tray.update(state, managed=True, busy=False, state=state)
+            self.assertEqual([self.app.tray.rows[i][1] for i in (4, 5, 6)], enabled)
+            self.app.tray.update(state, managed=True, busy=True, state=state)
+            self.assertFalse(any(self.app.tray.rows[i][1] for i in (4, 5, 6)))
+            self.assertTrue(self.app.tray.rows[3][1])
+
+    def test_failed_open_clears_prior_ready_state_without_starting_another_command(self):
+        self.app.local = LocalService(self.installed)
+        self.app.register_local(self.state)
+        self.app.local_managed = self.app.local_ready = True
+        self.app.local_state = "running"
+        with patch.object(self.app.local, "start", side_effect=ValueError("No current service proof")) as start, \
+                patch.object(self.app, "error"):
+            self.app.open_local()
+            spin(lambda: not self.app.local_busy)
+            start.assert_called_once()
+        self.assertFalse(self.app.local_ready)
+        self.assertEqual(self.app.local_state, "unknown")
+        self.assertFalse(any(self.app.tray.rows[i][1] for i in (4, 5, 6)))
+
+    def test_settings_update_retains_accepted_and_unknown_outcomes_without_replay(self):
+        self.app.settings("updates")
+        for result in [{"ok": True, "accepted": True, "completed": False, "status": "accepted", "id": "one", "message": "Update requested."},
+                       {"ok": False, "accepted": None, "completed": False, "status": "unknown", "id": "two", "message": "Read service status before trying again."}]:
+            with patch.object(self.local, "maintenance", return_value=result) as command:
+                self.app.run_maintenance("update")
+                spin(lambda: not self.app.local_busy)
+                command.assert_called_once_with("update")
+                self.app.run_maintenance("update")
+                self.app.run_maintenance("repair")
+                command.assert_called_once_with("update")
+            self.assertEqual(self.app.maintenance_result, result)
+            self.assertEqual(self.app.maintenance_message, result["message"])
+            self.assertEqual(self.app.settings_stack.get_visible_child_name(), "updates")
+            self.assertTrue(self.app.maintenance_needs_status)
+            with patch.object(self.local, "maintenance", return_value={"ok": False, "service": "unavailable", "message": "Not confirmed"}):
+                self.app.run_maintenance("status")
+                spin(lambda: not self.app.local_busy)
+                self.assertTrue(self.app.maintenance_needs_status)
+            with patch.object(self.local, "maintenance", return_value={"ok": True, "service": "running", "message": "Ready"}) as read:
+                self.app.run_maintenance("status")
+                spin(lambda: not self.app.local_busy)
+                read.assert_called_once_with("status")
+                self.assertFalse(self.app.maintenance_needs_status)
+
+    def test_settings_same_status_title_still_refreshes_changed_component_evidence(self):
+        self.app.settings("updates")
+        for version in ("one", "two"):
+            result = {"ok": True, "maintenance": {"updates": {"currentStatus": {"title": "Current"}},
+                      "parts": [{"name": "Service", "version": version}]}}
+            with patch.object(self.local, "maintenance", return_value=result):
+                self.app.run_maintenance("status")
+                spin(lambda: not self.app.local_busy)
+            page = self.app.settings_pages["updates"]
+            text = []
+            child = page.get_first_child()
+            while child:
+                if hasattr(child, "get_label"):
+                    text.append(child.get_label())
+                child = child.get_next_sibling()
+            self.assertIn("Service: " + version, text)
 
 
 if __name__ == "__main__":

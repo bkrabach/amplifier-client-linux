@@ -167,6 +167,50 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertIn("session=owned-fixture", js(reopened.view, "document.cookie"))
         self.local.stop.assert_not_called()
 
+    def test_settings_focus_keeps_work_and_editor_drafts_and_registration(self):
+        work = self.window()
+        js(work.view, "draft.value='unsent work'; document.cookie='settingsAccount=one'; true")
+        self.app.settings_target = work.connection.id
+        editor = self.app.open_host_settings("ai")
+        self.windows.append(editor)
+        spin(lambda: not editor.view.is_loading() and editor.view.get_title() == "Workspace fixture")
+        self.assertEqual(editor.view.get_uri(), self.address + "/?settings=ai-connections")
+        self.assertIs(editor.view.get_network_session(), work.view.get_network_session())
+        self.assertIn("settingsAccount=one", js(editor.view, "document.cookie"))
+        js(editor.view, "draft.value='unfinished settings edit'; true")
+        original_view = editor.view
+        other = Connection.create("Other account", self.address, local=True, retained_local_http=True)
+        self.app.registry.items[other.id] = other
+        editor.select_connection(other.id)
+        spin(lambda: not editor.view.is_loading() and editor.view.get_title() == "Workspace fixture")
+        js(editor.view, "draft.value='other account draft'; true")
+        other_view = editor.view
+        count = len(self.app.workspaces)
+        self.assertIs(self.app.open_host_settings("privacy"), editor)
+        self.assertEqual(len(self.app.workspaces), count)
+        self.assertIs(editor.view, original_view)
+        self.assertEqual(js(editor.view, "draft.value"), "unfinished settings edit")
+        self.assertEqual(js(other_view, "draft.value"), "other account draft")
+        self.assertEqual(js(work.view, "draft.value"), "unsent work")
+        # After the person leaves Settings, that work document is never navigated
+        # back or mistaken for the retained editor.
+        editor.load(self.address + "/chat")
+        spin(lambda: not editor.view.is_loading() and editor.view.get_uri().endswith("/chat"))
+        js(editor.view, "draft.value='new work in former editor'; true")
+        replacement = self.app.open_host_settings("privacy")
+        self.windows.append(replacement)
+        self.assertIsNot(replacement, editor)
+        spin(lambda: not replacement.view.is_loading() and replacement.view.get_title() == "Workspace fixture")
+        self.assertEqual(replacement.view.get_uri(), self.address + "/?settings=privacy")
+        self.assertEqual(js(editor.view, "draft.value"), "new work in former editor")
+        self.app.forgetting.add(work.connection.id)
+        try:
+            with patch.object(self.app, "error") as error:
+                self.assertIsNone(self.app.open_host_settings("ai"))
+                error.assert_called_once()
+        finally:
+            self.app.forgetting.discard(work.connection.id)
+
     def test_native_header_handshake_switching_and_frame_isolation(self):
         first = self.window()
         spin(lambda: js(first.view, "!!window.amplifierWindow?.getState()"))

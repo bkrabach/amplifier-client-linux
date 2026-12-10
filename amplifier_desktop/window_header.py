@@ -38,7 +38,7 @@ class WindowHeader:
         self.title = Gtk.MenuButton(label=window.connection.name)
         self.fallback.set_title_widget(self.title)
         menu = Gio.Menu()
-        for label, action in [("Manage Computers", "app.computers"), ("New Window", "app.new-window"),
+        for label, action in [("Settings…", "app.settings"), ("Manage Computers", "app.computers"), ("New Window", "app.new-window"),
                               ("Open in Default Browser", "app.browser"), ("Reload", "app.reload")]:
             menu.append(label, action)
         zoom = Gio.Menu()
@@ -88,7 +88,8 @@ class WindowHeader:
             button.connect("clicked", selected)
             box.append(button)
         box.append(Gtk.Separator())
-        for label, action in [("Manage Computers…", self.window.owner.computers),
+        for label, action in [("Settings…", self.window.owner.settings),
+                              ("Manage Computers…", self.window.owner.computers),
                               ("New Window", lambda: self.window.owner.open_connection(self.window.connection.id, new=True)),
                               ("Open in Default Browser", self.window.open_in_browser)]:
             button = Gtk.Button(label=label)

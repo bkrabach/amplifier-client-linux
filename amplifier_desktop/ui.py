@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import threading
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -20,6 +20,14 @@ from .tray import Tray
 from .window_header import HeaderOverlay, WindowHeader
 
 APP_ID = "io.github.bkrabach.Amplifier"
+SETTINGS_GROUPS = {
+    "general": ("General", "chat-input"),
+    "ai": ("AI & tools", "ai-connections"),
+    "computers": ("Computers", "computers"),
+    "appearance": ("Appearance & notifications", "appearance"),
+    "updates": ("Updates & repair", "updates"),
+    "privacy": ("Privacy & data", "privacy"),
+}
 
 
 def choose(parent, title, detail, accept, callback):
@@ -329,8 +337,12 @@ class Amplifier(Gtk.Application):
         self.sessions = {}
         self.forgetting = set()
         self.computers_window = None
+        self.settings_stack = None
+        self.settings_pages = {}
+        self.settings_target = None
         self.local_managed = False
         self.local_ready = False
+        self.local_state = "unknown"
         self.local_busy = False
         self._local_observation = None
         self.setup_busy = False
@@ -338,6 +350,11 @@ class Amplifier(Gtk.Application):
         self._presented_status = None
         self.setup_message = ""
         self.setup_needs_attention = False
+        self.setup_repair = False
+        self.setup_options = {}
+        self.maintenance_result = None
+        self.maintenance_message = ""
+        self.maintenance_needs_status = False
         self.tray = None
         self.status_timer = 0
         saved = next((item for item in self.registry.items.values() if item.local and item.binding), None)
@@ -352,6 +369,8 @@ class Amplifier(Gtk.Application):
                              "Open a separate workspace", None)
         self.add_main_option("computers", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Show saved computers", None)
+        self.add_main_option("settings", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+                             "Open Amplifier Settings without starting a service", None)
         self.add_main_option("computer", 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING,
                              "Open an existing saved computer ID", "ID")
 
@@ -359,6 +378,7 @@ class Amplifier(Gtk.Application):
         Gtk.Application.do_startup(self)
         self.hold()
         for name, callback in {
+            "settings": self.settings,
             "computers": self.computers,
             "new-window": self.new_window,
             "browser": self.current_browser,
@@ -382,11 +402,11 @@ class Amplifier(Gtk.Application):
         self.set_accels_for_action("app.fullscreen", ["F11"])
         self.set_accels_for_action("app.switch-computer", ["<Primary><Shift>k"])
         self.set_accels_for_action("app.quit", ["<Primary>q"])
-        self.set_accels_for_action("app.computers", ["<Primary>comma"])
+        self.set_accels_for_action("app.settings", ["<Primary>comma"])
         self.set_accels_for_action("app.zoom-in", ["<Primary>plus", "<Primary>equal"])
         self.set_accels_for_action("app.zoom-out", ["<Primary>minus"])
         self.set_accels_for_action("app.zoom-reset", ["<Primary>0"])
-        self.tray = Tray(self.activate, self.computers, lambda name: self.activate_action(name, None))
+        self.tray = Tray(self.activate, self.settings, lambda name: self.activate_action(name, None))
         self.status_timer = GLib.timeout_add_seconds(30, self.observe_local)
         self.observe_local()
 
@@ -400,14 +420,15 @@ class Amplifier(Gtk.Application):
 
     def present_status(self, message):
         self.local_status = message
-        presentation = (message, self.local_managed, self.local_busy, self.setup_busy,
-                        self.setup_message, self.setup_needs_attention)
+        presentation = (message, self.local_state, self.local_managed, self.local_busy, self.setup_busy,
+                        self.setup_message, self.setup_needs_attention, self.maintenance_message,
+                        self.maintenance_result, self.maintenance_needs_status)
         if presentation == self._presented_status:
             return
         self._presented_status = presentation
         if self.tray:
             self.tray.update(message, managed=self.local_managed,
-                             busy=self.local_busy or self.setup_busy)
+                             busy=self.local_busy or self.setup_busy, state=self.local_state)
         self.rebuild_computers()
 
     def observe_local(self):
@@ -423,14 +444,25 @@ class Amplifier(Gtk.Application):
             self._local_observation = None
             if error:
                 self.local_ready = False
+                self.local_state = "unknown"
                 self.present_status("Local connection needs attention")
                 return
             self.local_managed = value["service"].get("registered") is True
             self.local_ready = value["ok"] is True
+            self.local_state = self.observed_state(value)
             self.present_status(self.observed_status(value))
         self.local.expected_binding = saved.binding
         self.background(self.local.observe, done)
         return GLib.SOURCE_CONTINUE
+
+    @staticmethod
+    def observed_state(value):
+        service = value["service"]
+        if service.get("registered") is not True:
+            return "unknown"
+        if value["ok"] is True and service.get("ready") is True:
+            return "running"
+        return "stopped" if service.get("health", {}).get("service") == "stopped" else "unknown"
 
     @staticmethod
     def observed_status(value):
@@ -442,6 +474,9 @@ class Amplifier(Gtk.Application):
     def do_command_line(self, command_line):
         options = command_line.get_options_dict()
         if options.contains("background"):
+            return 0
+        if options.contains("settings"):
+            self.settings()
             return 0
         if options.contains("computers"):
             self.computers()
@@ -513,11 +548,12 @@ class Amplifier(Gtk.Application):
                     # Ordinary reopen preserves the loaded page and unsent input.
                     if url and window.view.get_uri() != url:
                         self.error("This computer is already open. Open a new window to visit a different chat without losing your draft.")
-                    return
+                    return window
         window = Workspace(self, connection)
         self.workspaces.append(window)
         window.load(url)
         window.present()
+        return window
 
     def new_window(self):
         current = self.get_active_window()
@@ -570,6 +606,12 @@ class Amplifier(Gtk.Application):
         if self.local_busy or self.setup_busy:
             return
         if not self.local.available():
+            if self.local.issue:
+                self.local_ready = False
+                self.local_state = "unknown"
+                self.setup_message = self.local.issue
+                self.settings("updates")
+                return
             self.install_local()
             return
         existing = next((x for x in self.registry.items.values() if x.local), None)
@@ -583,17 +625,22 @@ class Amplifier(Gtk.Application):
             self.local_busy = False
             self.local_managed = self.local_managed or self.local.managed is True
             if error:
+                self.local_ready = False
+                self.local_state = "unknown"
                 self.present_status("Local connection needs attention")
                 self.error(error)
                 return
             try:
                 connection = self.register_local(value)
             except (KeyError, TypeError, ValueError, OSError) as error:
+                self.local_ready = False
+                self.local_state = "unknown"
                 self.present_status("Local connection needs attention")
                 self.error(error)
                 return
             self.local_managed = True
             self.local_ready = True
+            self.local_state = "running"
             self.present_status("Running on this computer")
             self.open_connection(connection.id, new=new, url=url)
         self.background(self.local.start, done)
@@ -617,21 +664,28 @@ class Amplifier(Gtk.Application):
         self.local.expected_binding = binding
         return existing
 
-    def install_local(self, *, make_private=False):
+    def install_local(self, *, make_private=False, repair=False):
         if self.local_busy or self.setup_busy:
             return
         if not self.setup.available():
             self.computers()
             self.error("Install the complete Amplifier Ubuntu package to use this computer. You can still add another computer.")
             return
+        continuation = self.setup_needs_attention and self.setup_repair == repair
         self.setup_busy = True
+        self.setup_repair = repair
         self._local_observation = None
         self.setup_needs_attention = False
-        self.setup_message = "Installing Amplifier. Keep the app running until setup finishes."
+        self.setup_message = "Repairing Amplifier. Your chats and settings are kept." if repair else "Installing Amplifier. Keep the app running until setup finishes."
         self.computers()
-        self.present_status("Installing Amplifier…")
+        self.present_status("Repairing Amplifier…" if repair else "Installing Amplifier…")
+        saved = next((x for x in self.registry.items.values() if x.local and x.binding), None)
+        if not continuation:
+            self.setup_options = ({"repair": True, "home": saved.binding["home"] if saved else None,
+                                   "no_start": self.local_state == "stopped"} if repair else {})
+        options = dict(self.setup_options)
         def work():
-            result = self.setup.run(make_private=make_private)
+            result = self.setup.run(make_private=make_private, **options)
             if result.get("ok") is not True or result.get("status") not in {"ready", "installed"}:
                 return result, None, None
             # Only the local installed bootstrap supplies these paths. Confirm
@@ -644,6 +698,8 @@ class Amplifier(Gtk.Application):
             self.setup_busy = False
             if error:
                 self.setup_needs_attention = True
+                self.local_ready = False
+                self.local_state = "unknown"
                 self.setup_message = str(error)
                 self.present_status("Setup needs attention")
                 return
@@ -654,10 +710,12 @@ class Amplifier(Gtk.Application):
                 self.present_status("Setup needs your permission")
                 choose(self.computers_window, "Make the Amplifier folder private?",
                        "Only your account will be able to open this folder. Your chats and settings stay in place.",
-                       "Make private and continue", lambda yes: self.install_local(make_private=True) if yes else None)
+                       "Make private and continue", lambda yes: self.install_local(make_private=True, repair=repair) if yes else None)
                 return
             if observed is None:
                 self.setup_needs_attention = True
+                self.local_ready = False
+                self.local_state = "unknown"
                 self.setup_message = result.get("message") or "Setup could not finish. Reopen setup to check its saved progress."
                 self.present_status("Setup needs attention")
                 return
@@ -667,6 +725,7 @@ class Amplifier(Gtk.Application):
                 self.local = local
                 self.local_managed = observed["service"].get("registered") is True
                 self.local_ready = observed["ok"] is True
+                self.local_state = self.observed_state(observed)
                 if result.get("kind") == "fresh":
                     self.startup.set(True, new_default=True)
                 self.setup_message = "" if self.local_ready else "Amplifier is installed. Open this computer when you’re ready to start it."
@@ -675,6 +734,8 @@ class Amplifier(Gtk.Application):
                     self.open_connection(connection.id)
             except (KeyError, TypeError, ValueError, OSError) as error:
                 self.setup_needs_attention = True
+                self.local_ready = False
+                self.local_state = "unknown"
                 self.setup_message = str(error)
                 self.present_status("Setup needs attention")
         self.background(work, done)
@@ -715,12 +776,14 @@ class Amplifier(Gtk.Application):
                 self.local_busy = False
                 if error:
                     self.local_ready = False
+                    self.local_state = "unknown"
                     self.present_status("Local connection needs attention")
                     self.error(error)
                 elif quitting:
                     self.quit()
                 else:
                     self.local_ready = command != "stop"
+                    self.local_state = "stopped" if command == "stop" else "running"
                     self.present_status("Local service stopped" if command == "stop" else "Running on this computer")
                     for window in self.workspaces:
                         if window.connection.local:
@@ -733,50 +796,157 @@ class Amplifier(Gtk.Application):
         self.confirm_service("stop", quitting=True)
 
     def computers(self):
+        self.settings("computers")
+
+    def settings(self, group="general"):
+        if group not in SETTINGS_GROUPS:
+            group = "general"
+        active = self.get_active_window()
+        if isinstance(active, Workspace):
+            self.settings_target = active.connection.id
+        if self.settings_target not in self.registry.items:
+            self.settings_target = self.registry.preferred
         if self.computers_window:
+            self.settings_stack.set_visible_child_name(group)
+            self.rebuild_computers()
             self.computers_window.present()
             return
-        window = Gtk.ApplicationWindow(application=self, title="Computers — Amplifier",
-                                       default_width=580, default_height=420)
+        window = Gtk.ApplicationWindow(application=self, title="Settings — Amplifier",
+                                       default_width=820, default_height=580)
         self.computers_window = window
         window.connect("close-request", lambda *_: self._computers_closed())
+        layout = Gtk.Box(spacing=16)
+        self.settings_stack = Gtk.Stack(hexpand=True, vexpand=True)
+        sidebar = Gtk.StackSidebar(stack=self.settings_stack)
+        layout.append(sidebar)
+        layout.append(self.settings_stack)
+        for ident, (title, _) in SETTINGS_GROUPS.items():
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                           margin_top=20, margin_bottom=20, margin_start=8, margin_end=20)
+            self.settings_pages[ident] = page
+            scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            scroll.set_child(page)
+            self.settings_stack.add_titled(scroll, ident, title)
+        self.settings_stack.set_visible_child_name(group)
+        window.set_child(layout)
         self.rebuild_computers()
         window.present()
 
     def _computers_closed(self):
         self.computers_window = None
+        self.settings_stack = None
+        self.settings_pages = {}
         return False
+
+    def open_host_settings(self, group):
+        connection = self.registry.items.get(self.settings_target)
+        if group not in SETTINGS_GROUPS or connection is None or (connection.local and not self.local_ready):
+            self.error("Start this computer or choose an available saved computer. Your workspace was kept.")
+            return
+        if connection.id in self.forgetting:
+            self.error("This computer is being forgotten. Wait for that to finish.")
+            return
+        for window in reversed(self.workspaces):
+            page = window.pages.get(connection.id)
+            if page is None:
+                continue
+            address = page.view.get_uri() or ""
+            if connection.owns(address) and "settings" in parse_qs(urlsplit(address).query, keep_blank_values=True):
+                # Settings can itself hold unfinished edits. Focus its retained
+                # document where the person left it, including an inactive page.
+                window.select_connection(connection.id)
+                window.present()
+                return window
+        # A separate retained document uses the exact registration's WebKit
+        # session. Never navigate or reload a work document to open an editor.
+        return self.open_connection(connection.id, new=True,
+                                    url=connection.origin + "/?settings=" + SETTINGS_GROUPS[group][1])
+
+    def run_maintenance(self, action):
+        if self.local_busy or self.setup_busy or (action != "status" and self.maintenance_needs_status):
+            return
+        if action == "repair":
+            self.repair_with_installer()
+            return
+        def run():
+            if self.local_busy or self.setup_busy or (action != "status" and self.maintenance_needs_status):
+                return
+            self.local_busy = True
+            if action != "status":
+                self.maintenance_needs_status = True
+            self._local_observation = None
+            self.maintenance_message = "Reading current status…" if action == "status" else "Waiting for Amplifier’s result…"
+            self.present_status(self.local_status)
+            def done(result, error):
+                self.local_busy = False
+                if error:
+                    self.local_ready = False
+                    self.local_state = "unknown"
+                    self.maintenance_message = str(error)
+                else:
+                    self.maintenance_result = result
+                    if action == "status":
+                        if result.get("ok") is True or result.get("service") == "stopped":
+                            self.maintenance_needs_status = False
+                    else:
+                        self.maintenance_needs_status = result.get("status") in {"accepted", "unknown"}
+                    current = result.get("maintenance", {}).get("updates", {}).get("currentStatus", {})
+                    self.maintenance_message = (" — ".join(str(current[k]) for k in ("title", "detail") if current.get(k))
+                                                or result.get("message") or "The request outcome is not confirmed. Refresh status before trying again.")
+                self.present_status(self.local_status)
+                self.observe_local()
+            self.background(lambda: self.local.maintenance(action), done)
+        run()
+
+    def repair_with_installer(self):
+        if self.local_busy or self.setup_busy:
+            return
+        choose(self.get_active_window(), "Repair using Amplifier Setup?",
+               "The installed setup checks this installation before repairing it. Your chats and settings are kept. Running work may need to stop. A stopped service stays stopped.",
+               "Repair", lambda yes: self.install_local(repair=True) if yes else None)
 
     def rebuild_computers(self):
         for window in self.workspaces:
             window.registry_changed()
         if self.computers_window is None:
             return
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                      margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
+        for page in self.settings_pages.values():
+            while page.get_first_child():
+                page.remove(page.get_first_child())
+        box = self.settings_pages["computers"]
+        available = self.local.available()
         local = Gtk.Button(label="Check setup" if self.setup_needs_attention else
-                           "Open this computer" if self.local.available() else "Install Amplifier")
+                           "Open this computer" if available else
+                           "Check installation" if self.local.issue else "Install Amplifier")
         local.set_sensitive(not self.local_busy and not self.setup_busy)
-        local.connect("clicked", lambda *_: self.install_local() if self.setup_needs_attention else self.open_local())
+        local.connect("clicked", lambda *_: self.install_local(repair=self.setup_repair) if self.setup_needs_attention else self.open_local())
         box.append(local)
         if self.setup_message:
             box.append(Gtk.Label(label=self.setup_message, wrap=True, xalign=0, selectable=True))
         elif self.local_managed:
             box.append(Gtk.Label(label=self.local_status, xalign=0))
+        general = self.settings_pages["general"]
+        general.append(Gtk.Label(label="This Ubuntu app", xalign=0))
+        general.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
+        if self.local.issue:
+            general.append(Gtk.Label(label=self.local.issue, xalign=0, wrap=True))
         if any(item.local for item in self.registry.items.values()):
             try:
                 enabled = self.startup.enabled()
                 startup = Gtk.CheckButton(label="Keep Amplifier available at sign-in", active=enabled is True)
                 startup.connect("toggled", self.change_startup)
-                box.append(startup)
+                general.append(startup)
             except (ValueError, OSError):
-                box.append(Gtk.Label(label="Startup is managed in Ubuntu’s Startup Applications.", wrap=True, xalign=0))
+                general.append(Gtk.Label(label="Startup is managed in Ubuntu’s Startup Applications.", wrap=True, xalign=0))
             controls = Gtk.Box(spacing=8)
-            for label, command in [("Stop…", "stop"), ("Restart…", "restart")]:
-                control = Gtk.Button(label=label, sensitive=self.local_managed and not self.local_busy and not self.setup_busy)
-                control.connect("clicked", lambda _button, name=command: self.confirm_service(name))
+            for label, command in [("Start", "start"), ("Stop…", "stop"), ("Restart…", "restart")]:
+                state = "stopped" if command == "start" else "running"
+                control = Gtk.Button(label=label, sensitive=self.local_managed and self.local_state == state
+                                     and not self.local_busy and not self.setup_busy)
+                control.connect("clicked", lambda _button, name=command:
+                                self.open_local() if name == "start" else self.confirm_service(name))
                 controls.append(control)
-            box.append(controls)
+            general.append(controls)
         if not self.registry.items:
             box.append(Gtk.Label(label="Use Amplifier here or connect another computer.", wrap=True))
         for connection in self.registry.items.values():
@@ -804,7 +974,51 @@ class Amplifier(Gtk.Application):
         quit_button = Gtk.Button(label="Quit Amplifier…")
         quit_button.connect("clicked", lambda *_: self.request_quit())
         box.append(quit_button)
-        self.computers_window.set_child(box)
+        appearance = self.settings_pages["appearance"]
+        appearance.append(Gtk.Label(label="Native controls follow Ubuntu’s appearance. Web workspace appearance belongs to the selected computer.", wrap=True, xalign=0))
+        privacy = self.settings_pages["privacy"]
+        privacy.append(Gtk.Label(label="Close a computer’s windows before forgetting it. Forget removes this app’s saved sign-in. It does not delete that computer’s chats or stop its work.", wrap=True, xalign=0))
+        manage = Gtk.Button(label="Manage saved computers")
+        manage.connect("clicked", lambda *_: self.computers())
+        privacy.append(manage)
+        updates = self.settings_pages["updates"]
+        updates.append(Gtk.Label(label="Amplifier service on this computer", xalign=0))
+        updates.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
+        if self.local.issue:
+            updates.append(Gtk.Label(label=self.local.issue, wrap=True, xalign=0))
+        updates.append(Gtk.Label(label="Ubuntu manages the desktop app and WebKit. Their update status is not checked here. Amplifier manages its installed service and tools.", wrap=True, xalign=0))
+        if self.setup_message:
+            updates.append(Gtk.Label(label=self.setup_message, wrap=True, xalign=0))
+        if self.maintenance_message:
+            updates.append(Gtk.Label(label=self.maintenance_message, wrap=True, xalign=0, selectable=True))
+        observed = (self.maintenance_result or {}).get("maintenance", {})
+        for part in observed.get("parts", []):
+            if isinstance(part, dict):
+                updates.append(Gtk.Label(label=f"{part.get('name') or part.get('id')}: {part.get('version') or part.get('current') or 'Not observed'}", wrap=True, xalign=0))
+        for label, action in [("Refresh status", "status"), ("Check for updates", "check"),
+                              ("Update Amplifier", "update"), ("Repair Amplifier…", "repair")]:
+            enabled = available and self.local_managed and not self.local_busy and not self.setup_busy
+            if action in {"check", "update"}:
+                enabled = enabled and self.local_ready
+            if action == "repair":
+                enabled = (bool(available or self.local.issue or self.local_managed) and self.setup.available()
+                           and not self.local_busy and not self.setup_busy)
+            if action != "status" and self.maintenance_needs_status:
+                enabled = False
+            button = Gtk.Button(label=label, sensitive=enabled)
+            button.connect("clicked", lambda _button, name=action: self.run_maintenance(name))
+            updates.append(button)
+        if (available or self.local.issue or self.local_managed) and not self.setup.available():
+            updates.append(Gtk.Label(label="Install the complete Amplifier Ubuntu package to repair the local service. Saved computers remain available.", wrap=True, xalign=0))
+        connection = self.registry.items.get(self.settings_target)
+        for ident, page in self.settings_pages.items():
+            if connection:
+                label = f"Open settings for {connection.name}"
+                button = Gtk.Button(label=label, sensitive=not connection.local or self.local_ready)
+                button.connect("clicked", lambda _button, name=ident: self.open_host_settings(name))
+                page.append(button)
+            else:
+                page.append(Gtk.Label(label="Connect a computer to change its settings. Native settings remain available here.", wrap=True, xalign=0))
 
     def make_default(self, ident):
         if ident in self.registry.items and ident not in self.forgetting:
