@@ -71,9 +71,9 @@ class NativeSetupTest(unittest.TestCase):
 
     def test_first_run_calls_real_bootstrap_observes_registers_and_opens_workspace(self):
         self.app.activate()
-        self.assertTrue(self.app.computers_window.get_visible())
-        self.assertEqual(self.app.settings_pages["computers"].get_first_child().get_label(), "Install Amplifier")
-        self.app.settings_pages["computers"].get_first_child().emit("clicked")
+        self.assertTrue(self.app.workspaces[-1].get_visible())
+        self.assertEqual(self.app.workspaces[-1].settings_pages["computers"].get_first_child().get_label(), "Install Amplifier")
+        self.app.workspaces[-1].settings_pages["computers"].get_first_child().emit("clicked")
         spin(lambda: not self.app.setup_busy and len(self.app.workspaces) == 1)
         window = self.app.workspaces[0]
         spin(lambda: window.view.get_title() == "Workspace fixture")
@@ -83,9 +83,9 @@ class NativeSetupTest(unittest.TestCase):
         self.assertTrue(self.app.startup.enabled())
         self.assertTrue(self.app.local_managed)
         self.assertIn("Running", self.app.tray.status)
-        controls = self.app.computers_window.get_child()
+        controls = window.get_child()
         self.app.present_status("Running on this computer")
-        self.assertIs(self.app.computers_window.get_child(), controls)
+        self.assertIs(window.get_child(), controls)
         window.close()
         self.assertTrue(self.app.local_ready)
         self.assertTrue(self.app.registry.items)
@@ -101,7 +101,9 @@ class NativeSetupTest(unittest.TestCase):
             self.app.install_local()
             spin(lambda: not self.app.setup_busy)
         self.assertFalse(self.app.local_ready)
-        self.assertEqual(len(self.app.workspaces), 0)
+        self.assertEqual(len(self.app.workspaces), 1)
+        self.assertIsNone(self.app.workspaces[0].view)
+        self.assertTrue(self.app.workspaces[0].offline_settings)
         self.assertFalse(self.app.startup.enabled())
         self.assertEqual(len(self.app.registry.items), 1)
 
@@ -113,7 +115,7 @@ class NativeSetupTest(unittest.TestCase):
             run.assert_called_once()
         self.assertEqual(self.app.registry.items, {})
         self.assertIsNone(self.app.startup.enabled())
-        self.assertEqual(self.app.settings_pages["computers"].get_first_child().get_label(), "Check setup")
+        self.assertEqual(self.app.workspaces[-1].settings_pages["computers"].get_first_child().get_label(), "Check setup")
 
     def test_wrong_installed_binding_never_opens_or_saves(self):
         result = {**self.state, "home": str(self.installed / "unexpected")}
@@ -122,7 +124,9 @@ class NativeSetupTest(unittest.TestCase):
             spin(lambda: not self.app.setup_busy)
         self.assertTrue(self.app.setup_needs_attention)
         self.assertEqual(self.app.registry.items, {})
-        self.assertEqual(self.app.workspaces, [])
+        self.assertEqual(len(self.app.workspaces), 1)
+        self.assertIsNone(self.app.workspaces[0].view)
+        self.assertTrue(self.app.workspaces[0].offline_settings)
         self.assertIsNone(self.app.startup.enabled())
 
     def test_setup_in_progress_blocks_quit_and_new_effect(self):
@@ -251,11 +255,11 @@ class NativeSetupTest(unittest.TestCase):
         with patch.object(self.local, "observe") as observe, patch.object(self.local, "start") as start, \
                 patch.object(self.app.setup, "run") as setup:
             self.app.activate_action("settings", None)
-            self.assertTrue(self.app.computers_window.get_visible())
-            self.assertEqual(set(self.app.settings_pages), set(SETTINGS_GROUPS))
+            self.assertTrue(self.app.workspaces[-1].get_visible())
+            self.assertEqual(set(self.app.workspaces[-1].settings_pages), set(SETTINGS_GROUPS))
             for group in SETTINGS_GROUPS:
                 self.app.settings(group)
-                self.assertEqual(self.app.settings_stack.get_visible_child_name(), group)
+                self.assertEqual(self.app.workspaces[-1].settings_stack.get_visible_child_name(), group)
             observe.assert_not_called()
             start.assert_not_called()
             setup.assert_not_called()
@@ -270,7 +274,7 @@ class NativeSetupTest(unittest.TestCase):
         self.launcher.write_text("broken launcher")
         self.app.settings("updates")
         self.assertIn("changed", self.app.local.issue)
-        page = self.app.settings_pages["updates"]
+        page = self.app.workspaces[-1].settings_pages["updates"]
         buttons = []
         child = page.get_first_child()
         while child:
@@ -353,7 +357,7 @@ class NativeSetupTest(unittest.TestCase):
                 command.assert_called_once_with("update")
             self.assertEqual(self.app.maintenance_result, result)
             self.assertEqual(self.app.maintenance_message, result["message"])
-            self.assertEqual(self.app.settings_stack.get_visible_child_name(), "updates")
+            self.assertEqual(self.app.workspaces[-1].settings_stack.get_visible_child_name(), "updates")
             self.assertTrue(self.app.maintenance_needs_status)
             with patch.object(self.local, "maintenance", return_value={"ok": False, "service": "unavailable", "message": "Not confirmed"}):
                 self.app.run_maintenance("status")
@@ -407,7 +411,7 @@ class NativeSetupTest(unittest.TestCase):
             with patch.object(self.local, "maintenance", return_value=result):
                 self.app.run_maintenance("status")
                 spin(lambda: not self.app.local_busy)
-            page = self.app.settings_pages["updates"]
+            page = self.app.workspaces[-1].settings_pages["updates"]
             text = []
             child = page.get_first_child()
             while child:

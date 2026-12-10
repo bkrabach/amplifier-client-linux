@@ -80,21 +80,29 @@ separate sign-in preference. Remote-only use creates no local startup entry.
 
 ## Settings and maintenance
 
-The app menu, Ctrl+, and tray open one native Settings window. All six groups
-remain accessible without a running service. General owns the existing native
+The app menu, Ctrl+, and tray open Settings in the current workspace window.
+With no window, the existing workspace owner creates one. All six groups
+remain accessible without a running service or saved computer. General owns the existing native
 startup preference and state-aware service controls; Computers owns the existing
 registry. Appearance and Privacy explain native boundaries and use the host's
 existing editors for host settings. Unsupported notification or Tempo controls
 are not simulated.
 
-Host settings open the accepted `?settings=` entry in a separate retained
-workspace document for the named registration. An existing Settings document is
-focused where it was left, including a retained inactive computer page. Neither
-the work document nor a Settings document with unfinished edits is navigated or
-reloaded. The native page retains that purpose when the web client consumes its
-entry query; an explicit new native load ends the purpose. The same
-per-registration WebKit session supplies normal sign-in; there
-is no credential or native-command bridge.
+Host settings use the fixed `?settings` or `?settings=<page>` URL-only LaunchQueue
+entry in the current retained document. The shared client owns guarded navigation,
+dirty editors and the latest intent. The adapter preserves any engine launch
+consumer, binds a document token and monotonic revision, and drops accepted or
+retired deliveries rather than replaying them on reconnect. No reload, second
+Settings document or computer change is used to open Settings.
+
+The version-2 layout reports the actual visible Settings group. Its closed
+`null`/`{group}` shape carries no values or commands. The current window places
+native preferences beside that group, or below it at narrow widths, with explicit
+Ubuntu/connected-computer scope. Hidden Settings removes those controls. A failed
+or stopped host keeps the document and drafts while the same window shows native
+groups and explicit Start, Reconnect and Repair. No saved computer needs to be
+invented for that offline surface. The existing startup, connection, setup and
+service owners alone execute native actions after the person's gesture.
 
 Updates & repair uses the recorded installed launcher for `service status
 --json`, `update --check --json`, and `update --json`. The existing owner

@@ -35,7 +35,7 @@ class WindowHeader:
         self.style_class = "amplifier-header-" + str(id(self))
         Gtk.StyleContext.add_provider_for_display(window.get_display(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.fallback = Gtk.HeaderBar()
-        self.title = Gtk.MenuButton(label=window.connection.name)
+        self.title = Gtk.MenuButton(label=window.connection.name if window.connection else "Amplifier")
         self.fallback.set_title_widget(self.title)
         menu = Gio.Menu()
         for label, action in [("Settings…", "app.settings"), ("Manage Computers", "app.computers"), ("New Window", "app.new-window"),
@@ -80,17 +80,17 @@ class WindowHeader:
         names = [c.name for c in self.window.owner.registry.items.values()]
         for connection in self.window.owner.registry.items.values():
             title = connection.name if names.count(connection.name) == 1 else connection.name + " — " + connection.origin
-            button = Gtk.Button(label=("✓ " if connection.id == self.window.connection.id else "") + title,
+            button = Gtk.Button(label=("✓ " if self.window.connection and connection.id == self.window.connection.id else "") + title,
                                 sensitive=connection.id not in self.window.owner.forgetting)
             def selected(_button, ident=connection.id):
                 popup.popdown()
-                self.window.select_connection(ident)
+                self.window.open_computer(ident)
             button.connect("clicked", selected)
             box.append(button)
         box.append(Gtk.Separator())
-        for label, action in [("Settings…", self.window.owner.settings),
-                              ("Manage Computers…", self.window.owner.computers),
-                              ("New Window", lambda: self.window.owner.open_connection(self.window.connection.id, new=True)),
+        for label, action in [("Settings…", self.window.open_settings),
+                              ("Manage Computers…", lambda: self.window.open_settings("computers")),
+                              ("New Window", self.window.owner.new_window),
                               ("Open in Default Browser", self.window.open_in_browser)]:
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda _b, fn=action: (popup.popdown(), fn()))
@@ -122,6 +122,8 @@ class WindowHeader:
                       WebKit.UserScript.new_for_world(source, WebKit.UserContentInjectedFrames.TOP_FRAME,
                         WebKit.UserScriptInjectionTime.START, wire.WORLD, None, None))
             manager.add_script(script)
+        manager.add_script(WebKit.UserScript.new(wire.launch_script(self.origin(page)),
+            WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserScriptInjectionTime.START, None, None))
         page.view.connect("notify::zoom-level", lambda *_: self.queue_geometry())
 
     @staticmethod
@@ -146,6 +148,8 @@ class WindowHeader:
         self.revision += 1
         self.state = None
         self.regions = []
+        self.window.mounted_settings = None
+        self.window.show_mounted_settings()
         self.set_integrated(False)
         if self.popover:
             self.popover.popdown()
@@ -166,8 +170,9 @@ class WindowHeader:
     def geometry(self):
         self.pending = 0
         page = self.window.active
-        self.title.set_label(page.connection.name)
-        if not page.header_bound or not page.connection.owns(page.view.get_uri() or ""):
+        self.title.set_label(page.connection.name if page else "Amplifier")
+        if (page is None or self.window.offline_settings or not page.header_bound
+                or not page.connection.owns(page.view.get_uri() or "")):
             return GLib.SOURCE_REMOVE
         scale = page.view.get_zoom_level()
         width, height = page.view.get_width() / scale, page.view.get_height() / scale
@@ -185,7 +190,7 @@ class WindowHeader:
         visible = not self.window.is_fullscreen() and width * scale > left + right + 32
         rect = {"x": left / scale, "y": 0, "width": width - (left + right) / scale,
                 "height": min(title_height / scale, height)} if visible else None
-        value = {"version": 1, "origin": self.origin(page), "visible": visible, "rect": rect,
+        value = {"version": 2, "origin": self.origin(page), "visible": visible, "rect": rect,
                  "scale": scale, "computerName": page.connection.name[:160]}
         if self.state and all(self.state.get(k) == v for k, v in value.items()):
             return GLib.SOURCE_REMOVE
@@ -198,14 +203,16 @@ class WindowHeader:
         return GLib.SOURCE_REMOVE
 
     def receive(self, page, result):
-        if page is not self.window.active or not page.header_bound or not page.connection.owns(page.view.get_uri() or ""):
+        if (page is not self.window.active or self.window.offline_settings or not page.header_bound
+                or not page.connection.owns(page.view.get_uri() or "")):
             return
         try:
             raw = result.to_string()
             if len(raw) > wire.MAX_MESSAGE:
                 raise ValueError()
             envelope = json.loads(raw)
-            if not isinstance(envelope, dict) or envelope.get("origin") != self.origin(page):
+            if (not isinstance(envelope, dict) or set(envelope) != {"origin", "revision", "message"}
+                    or envelope.get("origin") != self.origin(page)):
                 raise ValueError()
             if not self.state or envelope.get("revision") != self.state["revision"]:
                 return  # Retired geometry/document cannot change the current window.
@@ -241,6 +248,7 @@ class WindowHeader:
             self.popover.popup()
             return
         self.regions = message["dragRegions"]
+        self.window.present_settings(message["settings"])
         color = message["background"]
         if color:
             rgb = tuple(int(color[i:i+2], 16) for i in (1, 3, 5))

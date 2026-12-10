@@ -107,6 +107,7 @@ class NativeWorkspaceTest(unittest.TestCase):
         cls.external = []
         cls.local = Mock()
         cls.local.available.return_value = False
+        cls.local.issue = None
         cls.app = Amplifier(config_root=cls.root / "settings", data_root=cls.root / "data",
                             local=cls.local, external=cls.external.append)
         cls.app.set_flags(Gio.ApplicationFlags.NON_UNIQUE | Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
@@ -167,57 +168,160 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertIn("session=owned-fixture", js(reopened.view, "document.cookie"))
         self.local.stop.assert_not_called()
 
-    def test_settings_focus_keeps_work_and_editor_drafts_and_registration(self):
+    def settings_page(self, window):
+        """A real document consumes the ordinary URL and reports visible layout."""
+        spin(lambda: window.active.launch_document is not None)
+        js(window.view, """
+          window.fixtureDocument=crypto.randomUUID(); window.launches=[];
+          window.settingsGroup=null; window.settingsVisible=false;
+          window.settingsLayout=()=>{
+            const s=amplifierWindow.getState(); if(!s)return;
+            amplifierWindow.postMessage({version:2,type:'layout',revision:s.revision,
+              viewport:{width:innerWidth,height:innerHeight},dragRegions:s.rect?[s.rect]:[],
+              background:'#102030',settings:settingsVisible?{group:settingsGroup}:null});
+          };
+          addEventListener('amplifier-window-changed',settingsLayout);
+          launchQueue.setConsumer(({targetURL})=>{
+            const url=new URL(targetURL);launches.push(targetURL);
+            if(url.searchParams.has('settings')){
+              const page=url.searchParams.get('settings');
+              settingsGroup=({'chat-input':'general','ai-connections':'ai',computers:'computers',
+                appearance:'appearance',updates:'updates',privacy:'privacy'})[page]??null;
+              settingsVisible=true;settingsLayout();
+            }
+          });settingsLayout();true
+        """)
+        spin(lambda: window.header.integrated)
+
+    def test_settings_stays_in_current_document_and_preserves_drafts_and_registration(self):
         work = self.window()
+        self.settings_page(work)
+        original_view = work.view
+        original_connection = work.connection
+        document = js(work.view, "fixtureDocument")
+        windows = tuple(self.app.workspaces)
         js(work.view, "draft.value='unsent work'; document.cookie='settingsAccount=one'; true")
-        self.app.settings_target = work.connection.id
-        editor = self.app.open_host_settings("ai")
-        self.windows.append(editor)
-        spin(lambda: not editor.view.is_loading() and editor.view.get_title() == "Workspace fixture")
-        self.assertEqual(editor.view.get_uri(), self.address + "/?settings=ai-connections")
-        self.assertIs(editor.view.get_network_session(), work.view.get_network_session())
-        self.assertIn("settingsAccount=one", js(editor.view, "document.cookie"))
-        js(editor.view, "draft.value='unfinished settings edit'; history.replaceState(null, '', '/'); true")
-        self.assertEqual(editor.view.get_uri(), self.address + "/")
-        original_view = editor.view
+        work.open_settings("ai")
+        spin(lambda: work.mounted_settings == {"group": "ai"})
+        self.assertEqual(js(work.view, "launches.at(-1)"), self.address + "/?settings=ai-connections")
+        self.assertEqual(tuple(self.app.workspaces), windows)
+        self.assertIs(work.view, original_view)
+        self.assertEqual(work.connection, original_connection)
+        self.assertEqual(js(work.view, "fixtureDocument"), document)
+        self.assertEqual(js(work.view, "draft.value"), "unsent work")
+        self.assertTrue(work.settings_panel.get_visible())
+        self.assertFalse(work.offline_settings)
+        self.assertEqual(work.settings_group, "ai")
+        # The actual visible page, not a requested native destination, chooses
+        # which local controls accompany a retained dirty editor.
+        js(work.view, "window.editorDraft='unfinished AI edit';settingsGroup='privacy';settingsLayout();true")
+        spin(lambda: work.settings_group == "privacy")
+        work.open_settings()
+        spin(lambda: work.mounted_settings == {"group": None})
+        self.assertEqual(js(work.view, "editorDraft"), "unfinished AI edit")
+        work.open_settings("updates")
+        spin(lambda: work.mounted_settings == {"group": "updates"})
+        self.assertIs(work.view, original_view)
+
         other = Connection.create("Other account", self.address, local=True, retained_local_http=True)
         self.app.registry.items[other.id] = other
-        editor.select_connection(other.id)
-        spin(lambda: not editor.view.is_loading() and editor.view.get_title() == "Workspace fixture")
-        js(editor.view, "draft.value='other account draft'; true")
-        other_view = editor.view
-        self.app.settings_target = other.id
-        other_editor = self.app.open_host_settings("general")
-        self.windows.append(other_editor)
-        self.assertIsNot(other_editor, editor)
-        spin(lambda: not other_editor.view.is_loading() and other_editor.view.get_title() == "Workspace fixture")
-        self.assertNotIn("settingsAccount=one", js(other_editor.view, "document.cookie"))
-        self.app.settings_target = work.connection.id
-        count = len(self.app.workspaces)
-        self.assertIs(self.app.open_host_settings("privacy"), editor)
-        self.assertEqual(len(self.app.workspaces), count)
-        self.assertIs(editor.view, original_view)
-        self.assertEqual(js(editor.view, "draft.value"), "unfinished settings edit")
-        self.assertEqual(js(other_view, "draft.value"), "other account draft")
+        preferred = self.app.registry.preferred
+        work.select_connection(other.id)
+        spin(lambda: not work.view.is_loading() and work.view.get_title() == "Workspace fixture")
+        self.settings_page(work)
+        other_view = work.view
+        self.assertNotIn("settingsAccount=one", js(other_view, "document.cookie"))
+        js(other_view, "draft.value='other account draft';true")
+        work.open_settings("general")
+        spin(lambda: work.mounted_settings == {"group": "general"})
+        work.select_connection(original_connection.id)
+        spin(lambda: work.mounted_settings == {"group": "updates"})
+        self.assertIs(work.view, original_view)
+        self.assertEqual(js(work.view, "fixtureDocument"), document)
         self.assertEqual(js(work.view, "draft.value"), "unsent work")
-        # After the person leaves Settings, that work document is never navigated
-        # back or mistaken for the retained editor.
-        editor.load(self.address + "/chat")
-        spin(lambda: not editor.view.is_loading() and editor.view.get_uri().endswith("/chat"))
-        js(editor.view, "draft.value='new work in former editor'; true")
-        replacement = self.app.open_host_settings("privacy")
-        self.windows.append(replacement)
-        self.assertIsNot(replacement, editor)
-        spin(lambda: not replacement.view.is_loading() and replacement.view.get_title() == "Workspace fixture")
-        self.assertEqual(replacement.view.get_uri(), self.address + "/?settings=privacy")
-        self.assertEqual(js(editor.view, "draft.value"), "new work in former editor")
-        self.app.forgetting.add(work.connection.id)
+        self.assertEqual(js(work.view, "editorDraft"), "unfinished AI edit")
+        self.assertEqual(js(other_view, "draft.value"), "other account draft")
+        self.assertEqual(self.app.registry.preferred, preferred)
+        self.assertEqual(tuple(self.app.workspaces), windows)
+
+        # Inactive pages and stale geometry cannot choose this window's group.
+        current = work.header.state["revision"]
+        native_effects = [call for call in self.local.method_calls
+                          if call[0] in {"start", "stop", "restart", "maintenance"}]
+        js(other_view, "amplifierWindow.postMessage({version:2,type:'layout',revision:" + str(current) + ","
+           "viewport:{width:innerWidth,height:innerHeight},dragRegions:[],background:null,settings:{group:'privacy'}});true")
+        js(work.view, "amplifierWindow.postMessage({version:2,type:'layout',revision:0,"
+           "viewport:{width:innerWidth,height:innerHeight},dragRegions:[],background:null,settings:{group:'privacy'}});true")
+        self.assertEqual(work.mounted_settings, {"group": "updates"})
+        self.assertEqual(work.header.state["revision"], current)
+        # Hiding Settings hides local controls; malformed current reports reset
+        # presentation rather than treating their text as an action.
+        js(work.view, "settingsVisible=false;settingsLayout();true")
+        spin(lambda: work.mounted_settings is None)
+        self.assertFalse(work.settings_panel.get_visible())
+        js(work.view, "settingsVisible=true;settingsLayout();true")
+        spin(lambda: work.mounted_settings == {"group": "updates"})
+        js(work.view, "amplifierWindow.postMessage({version:2,type:'layout',revision:amplifierWindow.getState().revision,"
+           "viewport:{width:innerWidth,height:innerHeight},dragRegions:[],background:null,settings:{group:'privacy',command:'stop'}});true")
+        spin(lambda: not work.header.integrated and work.mounted_settings is None)
+        self.assertEqual([call for call in self.local.method_calls
+                          if call[0] in {"start", "stop", "restart", "maintenance"}], native_effects)
+        self.assertEqual(js(work.view, "draft.value"), "unsent work")
+
+    def test_stopped_service_settings_keep_same_window_and_document(self):
+        work = self.window()
+        self.settings_page(work)
+        view, connection = work.view, work.connection
+        js(view, "draft.value='keep while stopped';true")
+        windows = tuple(self.app.workspaces)
+        ready = self.app.local_ready
+        effects = [call for call in self.local.method_calls
+                   if call[0] in {"start", "stop", "restart", "maintenance"}]
         try:
-            with patch.object(self.app, "error") as error:
-                self.assertIsNone(self.app.open_host_settings("ai"))
-                error.assert_called_once()
+            self.app.local_ready = False
+            work.open_settings("updates")
+            self.assertTrue(work.offline_settings)
+            self.assertTrue(work.settings_panel.get_visible())
+            self.assertEqual(work.settings_group, "updates")
+            for group in ["general", "ai", "computers", "appearance", "updates", "privacy"]:
+                work.show_offline_settings(group)
+                self.assertEqual(work.settings_group, group)
+                self.assertIn(group, work.settings_pages)
+            self.assertIs(work.view, view)
+            self.assertEqual(work.connection, connection)
+            self.assertEqual(js(view, "draft.value"), "keep while stopped")
+            self.assertEqual(tuple(self.app.workspaces), windows)
+            self.assertEqual([call for call in self.local.method_calls
+                              if call[0] in {"start", "stop", "restart", "maintenance"}], effects)
+
+            # Explicit Open returns to the same retained document, whether the
+            # current computer is already ready or its Start finishes later.
+            document = js(view, "fixtureDocument")
+            self.app.local_ready = True
+            work.open_computer(connection.id)
+            self.assertFalse(work.offline_settings)
+            self.assertTrue(work.overlay.get_visible())
+            self.assertIs(work.view, view)
+            self.assertEqual(js(view, "fixtureDocument"), document)
+            self.assertEqual(js(view, "draft.value"), "keep while stopped")
+
+            self.app.local_ready = False
+            work.open_settings("computers")
+            with patch.object(self.app, "open_local") as start:
+                work.open_computer(connection.id)
+            start.assert_called_once()
+            self.assertFalse(start.call_args.kwargs["present"])
+            self.assertTrue(work.offline_settings)
+            self.app.local_ready = True
+            start.call_args.kwargs["on_ready"]()
+            self.assertFalse(work.offline_settings)
+            self.assertTrue(work.overlay.get_visible())
+            self.assertIs(work.view, view)
+            self.assertEqual(js(view, "fixtureDocument"), document)
+            self.assertEqual(js(view, "draft.value"), "keep while stopped")
+            self.assertEqual(tuple(self.app.workspaces), windows)
         finally:
-            self.app.forgetting.discard(work.connection.id)
+            self.app.local_ready = ready
 
     def test_native_header_handshake_switching_and_frame_isolation(self):
         first = self.window()
@@ -230,8 +334,8 @@ class NativeWorkspaceTest(unittest.TestCase):
         spin(lambda: first.header.title.get_popover() is not None)
         first.header.title.get_popover().popdown()
         js(first.view, """window.layout = () => {const s=amplifierWindow.getState();
-          amplifierWindow.postMessage({version:1,type:'layout',revision:s.revision,
-            viewport:{width:innerWidth,height:innerHeight},dragRegions:s.rect?[s.rect]:[],background:'#102030'});};
+          amplifierWindow.postMessage({version:2,type:'layout',revision:s.revision,
+            viewport:{width:innerWidth,height:innerHeight},dragRegions:s.rect?[s.rect]:[],background:'#102030',settings:null});};
           addEventListener('amplifier-window-changed',layout);layout();true""")
         spin(lambda: first.header.integrated)
         self.assertFalse(first.header.fallback.get_visible())
@@ -267,11 +371,11 @@ class NativeWorkspaceTest(unittest.TestCase):
         spin(lambda: first.header.integrated)
         # Stale documents/geometry cannot open a menu or alter the current state.
         revision = first.header.state['revision']
-        js(first.view, "amplifierWindow.postMessage({version:1,type:'computers',revision:0,anchor:{x:0,y:0,width:20,height:20}});true")
+        js(first.view, "amplifierWindow.postMessage({version:2,type:'computers',revision:0,anchor:{x:0,y:0,width:20,height:20}});true")
         self.assertIsNone(first.header.popover)
         self.assertEqual(first.header.state['revision'], revision)
         # Invalid current geometry returns both owners to the native fallback.
-        js(first.view, "amplifierWindow.postMessage({version:1,type:'layout',revision:amplifierWindow.getState().revision});true")
+        js(first.view, "amplifierWindow.postMessage({version:2,type:'layout',revision:amplifierWindow.getState().revision});true")
         spin(lambda: not first.header.integrated)
         spin(lambda: js(first.view, 'amplifierWindow.getState()') is None)
         self.assertTrue(first.header.fallback.get_visible())

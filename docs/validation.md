@@ -97,9 +97,10 @@ service; observed running, stopped, unknown and busy states control lifecycle
 actions. Current and legacy launcher names round-trip without migration, and
 only the private installation record selects the command.
 
-The real WebKit case opens Settings with the existing registration's cookie
-session, preserves the work draft and Settings edits, focuses a retained inactive
-computer page, and keeps a former Settings window's new work untouched. Maintenance
+The earlier separate-window WebKit case opened Settings with the registration's
+cookie session, preserved the work draft and Settings edits, focused a retained
+inactive computer page, and kept a former Settings window's new work untouched.
+That evidence does not qualify the current same-window Settings path. Maintenance
 checks distinguish accepted, unknown and completed outcomes, require a status
 read before another action, refresh changed component evidence even with the same
 status title, and retain stopped preference across explicit external repair
@@ -130,3 +131,19 @@ callback keeps controls busy and refuses another action or Quit until completion
 Passive observation and explicit status retain their 120-second bounds; a slow
 read is retained and drained before another command. Setup already has no outer
 timer and is unchanged. No installed service or guest was exercised by this check.
+
+## Current-window Settings
+
+Settings now uses the current window and retained web document. The version-2
+presentation reports only the actually mounted Settings group; native preferences
+accompany that group. Fixed Settings URLs enter the existing LaunchQueue receiver
+without reload. Stopped or unavailable computers keep their document hidden and
+offer all six native groups in the same window. Explicit Open returns to that
+document when the computer is ready; opening Settings never starts a service.
+
+Source checks pass 55 ordinary cases, including real JavaScript adapter checks,
+and ten GTK controls that do not create a WebView. The same-document/draft/account
+and explicit Open cases await the installed package's full WebKit run in the
+allocated disposable Ubuntu guest. No kept-host sandbox policy is changed to run
+these checks. Source, installed fixture, ordinary Repair and visible desktop
+acceptance remain separate results.

@@ -31,10 +31,12 @@ repo; [implementation status](docs/validation.md) does not redefine them.
 7. APT owns the desktop package and system engine. The service's updater owns
    service files. Neither replaces the other's files. Headless and WSL service
    installations require no Linux desktop shell.
-8. One native Settings window remains usable when no service is available. Its
+8. Settings stays in the current app window and remains usable when no service is available. Its
    six groups are General, AI & tools, Computers, Appearance & notifications,
    Updates & repair, and Privacy & data. Native preferences stay native; host
-   editors keep their existing computer, sign-in and unfinished work. Unknown
+   editors keep their existing document, computer, sign-in and unfinished work.
+   Local controls accompany the visible Settings group; no second Settings
+   window or web document is created. Unknown
    service or update status is not described as stopped, complete or current.
 
 The source implements the workspace, verified local setup, registry, lifecycle,
