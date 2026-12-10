@@ -3,7 +3,7 @@
 The app uses Ubuntu 24.04's Python, GTK4 and WebKit6; there are no pip dependencies.
 
 ```sh
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0
+sudo apt install python3-gi python3-cryptography gir1.2-gtk-4.0 gir1.2-webkit-6.0
 python3 -m amplifier_desktop
 ```
 
@@ -26,6 +26,16 @@ native suite starts only temporary loopback servers and isolated Xvfb/D-Bus
 sessions. It never uses an installed Amplifier service, changes trust, or calls a
 model. File/clipboard chooser answers are controlled fixture inputs. A real
 desktop acceptance remains separate.
+
+Certificate unit and package checks use only temporary files and mocked system
+trust commands. They never invoke `pkexec` or alter trust. Actual consent needs a
+disposable Ubuntu desktop with a normal authenticated active login, its polkit
+authentication agent, and a known test administrator account. Keep the trial
+account a standard user. A root-started Xorg/Openbox process is not proof of that
+login. Qualify approve and cancel, default WebKit entry after relaunch, refusal
+of another hostname, and exact approved removal; preserve other anchors. Supply
+the declared Ubuntu packages offline when necessary, never through PyPI. Do not
+run the privileged helper on a kept workstation as a test.
 
 To pair the actual production web header with GTK, start
 `node tests/native-window-browser.mjs --serve` in the selected canonical web

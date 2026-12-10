@@ -10,6 +10,10 @@ import tarfile
 import tempfile
 
 
+EXECUTABLES = {"usr/bin/amplifier-desktop",
+               "usr/lib/amplifier-desktop/amplifier-certificate-setup"}
+
+
 def check(directory: Path):
     receipt = json.loads((directory / "package.json").read_text())
     package = directory / receipt["file"]
@@ -24,7 +28,7 @@ def check(directory: Path):
             name = member.name.removeprefix("./")
             if member.isfile():
                 assert name in expected and name not in observed
-                assert member.mode == (0o755 if name == "usr/bin/amplifier-desktop" else 0o644)
+                assert member.mode == (0o755 if name in EXECUTABLES else 0o644)
                 observed[name] = hashlib.sha256(archive.extractfile(member).read()).hexdigest()
             else:
                 assert member.mode == 0o755

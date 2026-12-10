@@ -41,7 +41,8 @@ package alone does not contain that service installer.
   use **Refresh status** to follow it. Ubuntu manages the desktop app and WebKit
   separately, so their update status is not claimed here.
 
-The Debian package requires Ubuntu's Python, GTK4, WebKit6 and AppArmor packages.
+The Debian package requires Ubuntu's Python, GTK4, WebKit6, AppArmor, certificate
+tools and polkit packages.
 It does not bundle the operating system dependencies. For offline or managed
 installation, supply those through your normal Ubuntu package process first;
 the app does not download Python packages from PyPI.
@@ -49,6 +50,10 @@ the app does not download Python packages from PyPI.
 The app keeps one private computer list and separate web sign-ins per registration.
 It does not copy browser cookies, API keys or chat history. Certificate errors
 require the computer's normal certificate setup; there is no bypass switch.
+For this computer, **Certificate setup** offers Ubuntu's administrator approval
+and keeps manual instructions available inside the app. An administrator is
+needed for that one-time trust change. Reopen Amplifier after approval to finish
+signing in. Remote computers keep their normal certificate requirements.
 
 The shell/headless service installation remains independent. On WSL, use the
 Windows app to view the Linux service rather than installing a second desktop.

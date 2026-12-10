@@ -10,6 +10,10 @@ import tempfile
 import tomllib
 
 
+EXECUTABLES = {"usr/bin/amplifier-desktop",
+               "usr/lib/amplifier-desktop/amplifier-certificate-setup"}
+
+
 def build(destination: Path):
     source = Path(__file__).resolve().parents[1]
     version = tomllib.loads((source / "pyproject.toml").read_text())["project"]["version"]
@@ -22,6 +26,10 @@ def build(destination: Path):
         files = [(p, Path("usr/lib/amplifier-desktop/amplifier_desktop") / p.name)
                  for p in sorted((source / "amplifier_desktop").glob("*.py"))]
         files += [(source / "packaging/amplifier-desktop", Path("usr/bin/amplifier-desktop")),
+                  (source / "packaging/amplifier-certificate-setup",
+                   Path("usr/lib/amplifier-desktop/amplifier-certificate-setup")),
+                  (source / "packaging/com.microsoft.amplifier.certificate-setup.policy",
+                   Path("usr/share/polkit-1/actions/com.microsoft.amplifier.certificate-setup.policy")),
                   (source / "packaging/io.github.bkrabach.Amplifier.desktop",
                    Path("usr/share/applications/io.github.bkrabach.Amplifier.desktop")),
                   (source / "assets/amplifier-icon-256.png",
@@ -34,7 +42,7 @@ def build(destination: Path):
             target = root / target
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(original, target)
-            target.chmod(0o755 if target == root / "usr/bin/amplifier-desktop" else 0o644)
+            target.chmod(0o755 if target.relative_to(root).as_posix() in EXECUTABLES else 0o644)
         for folder in [root, *(p for p in root.rglob("*") if p.is_dir())]:
             folder.chmod(0o755)
         control = root / "DEBIAN"
@@ -44,7 +52,8 @@ def build(destination: Path):
             f"Package: amplifier-desktop\nVersion: {version}\nArchitecture: all\n"
             "Maintainer: Amplifier contributors <noreply@github.com>\n"
             "Section: utils\nPriority: optional\n"
-            "Depends: python3 (>= 3.12), python3-gi, gir1.2-gtk-4.0 (>= 4.10), gir1.2-webkit-6.0, apparmor (>= 4.0)\n"
+            "Depends: python3 (>= 3.12), python3-gi, python3-cryptography, gir1.2-gtk-4.0 (>= 4.10), "
+            "gir1.2-webkit-6.0, apparmor (>= 4.0), pkexec, ca-certificates\n"
             "Homepage: https://github.com/bkrabach/amplifier-client-linux\n"
             "Description: Amplifier's Ubuntu desktop workspace\n"
             " Native windows for local and remote Amplifier computers, using the system WebKit engine.\n")
