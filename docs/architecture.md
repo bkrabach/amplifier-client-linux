@@ -91,7 +91,9 @@ Host settings open the accepted `?settings=` entry in a separate retained
 workspace document for the named registration. An existing Settings document is
 focused where it was left, including a retained inactive computer page. Neither
 the work document nor a Settings document with unfinished edits is navigated or
-reloaded. The same per-registration WebKit session supplies normal sign-in; there
+reloaded. The native page retains that purpose when the web client consumes its
+entry query; an explicit new native load ends the purpose. The same
+per-registration WebKit session supplies normal sign-in; there
 is no credential or native-command bridge.
 
 Updates & repair uses the recorded installed launcher for `service status
@@ -140,6 +142,9 @@ setting is enabled. File selection and download save/cancel use GTK dialogs.
 Untrusted TLS is a load error, never an allowance. Cross-origin user links go to
 the default browser; automatic cross-origin navigation stays blocked. A web-based
 sign-in requiring cross-origin interaction can use that browser's separate session.
+The host's inline `about:srcdoc` Appearance previews keep WebKit's iframe sandbox
+and CSP. That internal document address grants no external-navigation, popup or
+native-bridge permission.
 
 ## Integrated window header
 

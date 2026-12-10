@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from amplifier_desktop.connections import Connection
-from amplifier_desktop.ui import Amplifier, Workspace, Gio, GLib, Gtk, WebKit
+from amplifier_desktop.ui import Amplifier, Workspace, WorkspacePage, Gio, GLib, Gtk, WebKit
 
 
 HTML = b'''<!doctype html><title>Workspace fixture</title>
@@ -177,7 +177,8 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertEqual(editor.view.get_uri(), self.address + "/?settings=ai-connections")
         self.assertIs(editor.view.get_network_session(), work.view.get_network_session())
         self.assertIn("settingsAccount=one", js(editor.view, "document.cookie"))
-        js(editor.view, "draft.value='unfinished settings edit'; true")
+        js(editor.view, "draft.value='unfinished settings edit'; history.replaceState(null, '', '/'); true")
+        self.assertEqual(editor.view.get_uri(), self.address + "/")
         original_view = editor.view
         other = Connection.create("Other account", self.address, local=True, retained_local_http=True)
         self.app.registry.items[other.id] = other
@@ -185,6 +186,13 @@ class NativeWorkspaceTest(unittest.TestCase):
         spin(lambda: not editor.view.is_loading() and editor.view.get_title() == "Workspace fixture")
         js(editor.view, "draft.value='other account draft'; true")
         other_view = editor.view
+        self.app.settings_target = other.id
+        other_editor = self.app.open_host_settings("general")
+        self.windows.append(other_editor)
+        self.assertIsNot(other_editor, editor)
+        spin(lambda: not other_editor.view.is_loading() and other_editor.view.get_title() == "Workspace fixture")
+        self.assertNotIn("settingsAccount=one", js(other_editor.view, "document.cookie"))
+        self.app.settings_target = work.connection.id
         count = len(self.app.workspaces)
         self.assertIs(self.app.open_host_settings("privacy"), editor)
         self.assertEqual(len(self.app.workspaces), count)
@@ -280,6 +288,54 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertEqual(self.external[-1], self.address + "/auto-redirect")
         with self.assertRaises(ValueError):
             window.load("https://another.example/")
+
+    def test_sandboxed_srcdoc_preview_uses_page_content_without_native_authority(self):
+        policies = []
+        original = WorkspacePage.decide_policy
+        def observe(page, view, decision, kind):
+            if kind == WebKit.PolicyDecisionType.NAVIGATION_ACTION:
+                action = decision.get_navigation_action()
+                policies.append({"uri": action.get_request().get_uri(),
+                                 "frame": action.get_frame_name(),
+                                 "document": view.get_uri(),
+                                 "type": action.get_navigation_type().value_nick})
+            return original(page, view, decision, kind)
+        with patch.object(WorkspacePage, "decide_policy", observe):
+            window = self.window()
+        # The bundled Appearance gallery uses an unnamed sandbox="" srcdoc
+        # frame. It supplies no network destination or native bridge authority.
+        js(window.view, """window.previewLoaded=false;window.previewScript=false;
+          const frame=document.createElement('iframe');frame.id='preview';
+          frame.setAttribute('sandbox','');frame.referrerPolicy='no-referrer';
+          frame.onload=()=>window.previewLoaded=true;
+          frame.srcdoc='<p>Appearance preview</p><script>parent.previewScript=true<\\/script>';
+          document.body.append(frame);true""")
+        spin(lambda: js(window.view, "previewLoaded") or window.notice.get_visible())
+        self.assertFalse(window.notice.get_visible(), policies)
+        self.assertTrue(js(window.view, "previewLoaded"), policies)
+        self.assertFalse(js(window.view, "previewScript"))
+        self.assertIsNone(js(window.view, "preview.contentDocument"))
+        self.assertEqual(window.view.get_uri(), self.address + "/")
+        self.assertTrue(any(item["uri"] == "about:srcdoc" for item in policies), policies)
+        # WebKit's navigation API exposes no main-frame identity. The exact
+        # internal address is not a general URL/popup or unbound-page allowance.
+        external_count = len(self.external)
+        for kind, uri, document in [
+            (WebKit.PolicyDecisionType.NEW_WINDOW_ACTION, "about:srcdoc", self.address + "/"),
+            (WebKit.PolicyDecisionType.NAVIGATION_ACTION, "about:srcdoc", "https://other.invalid/"),
+            (WebKit.PolicyDecisionType.NAVIGATION_ACTION, "about:srcdoc#other", self.address + "/"),
+            (WebKit.PolicyDecisionType.NAVIGATION_ACTION, "data:text/html,other", self.address + "/"),
+            (WebKit.PolicyDecisionType.NAVIGATION_ACTION, "file:///tmp/other", self.address + "/"),
+        ]:
+            with self.subTest(uri=uri, kind=kind, document=document):
+                decision, view = Mock(), Mock()
+                decision.get_navigation_action.return_value.get_request.return_value.get_uri.return_value = uri
+                decision.get_navigation_action.return_value.is_user_gesture.return_value = False
+                view.get_uri.return_value = document
+                self.assertTrue(window.active.decide_policy(view, decision, kind))
+                decision.ignore.assert_called_once()
+                decision.use.assert_not_called()
+        self.assertEqual(len(self.external), external_count)
 
     def test_untrusted_tls_is_refused_by_actual_engine(self):
         cert, key = self.root / "fixture.crt", self.root / "fixture.key"

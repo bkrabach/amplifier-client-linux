@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import threading
-from urllib.parse import parse_qs, urlsplit
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -142,6 +141,7 @@ class WorkspacePage(Gtk.Box):
         self.owner = application = window.owner
         self.connection = connection
         self.pending_dialogs = []
+        self.settings_document = False
         self._tls_failed = False
         self.header_bound = False
         content = self
@@ -199,6 +199,7 @@ class WorkspacePage(Gtk.Box):
         selected = url or self.connection.origin
         if not self.connection.owns(selected):
             raise ValueError("This window belongs to another computer.")
+        self.settings_document = False
         self.view.load_uri(selected)
 
     def open_in_browser(self):
@@ -213,6 +214,12 @@ class WorkspacePage(Gtk.Box):
             if self.connection.owns(url):
                 decision.use()
             elif url == "about:blank":
+                decision.use()
+            elif (kind == WebKit.PolicyDecisionType.NAVIGATION_ACTION
+                  and url == "about:srcdoc" and self.connection.owns(view.get_uri() or "")):
+                # Appearance previews are inline documents, not another site.
+                # WebKit keeps their iframe sandbox/CSP. This internal address
+                # cannot name an external site or add native bridge authority.
                 decision.use()
             else:
                 decision.ignore()
@@ -851,7 +858,7 @@ class Amplifier(Gtk.Application):
             if page is None:
                 continue
             address = page.view.get_uri() or ""
-            if connection.owns(address) and "settings" in parse_qs(urlsplit(address).query, keep_blank_values=True):
+            if page.settings_document and connection.owns(address):
                 # Settings can itself hold unfinished edits. Focus its retained
                 # document where the person left it, including an inactive page.
                 window.select_connection(connection.id)
@@ -859,8 +866,13 @@ class Amplifier(Gtk.Application):
                 return window
         # A separate retained document uses the exact registration's WebKit
         # session. Never navigate or reload a work document to open an editor.
-        return self.open_connection(connection.id, new=True,
-                                    url=connection.origin + "/?settings=" + SETTINGS_GROUPS[group][1])
+        window = self.open_connection(connection.id, new=True,
+                                      url=connection.origin + "/?settings=" + SETTINGS_GROUPS[group][1])
+        if window is not None:
+            # The host consumes its entry query after opening Settings. Keep
+            # this document's purpose with its existing registration/page.
+            window.pages[connection.id].settings_document = True
+        return window
 
     def run_maintenance(self, action):
         if self.local_busy or self.setup_busy or (action != "status" and self.maintenance_needs_status):
