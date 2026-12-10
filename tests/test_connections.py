@@ -63,6 +63,24 @@ class ConnectionsTest(unittest.TestCase):
         second = Connection.create("Personal", "https://host.example")
         self.assertNotEqual(first.id, second.id)
 
+    def test_current_and_legacy_local_bindings_roundtrip_without_renaming(self):
+        for command in ("amplifier", "amplifier-unified"):
+            with self.subTest(command=command):
+                registry = Connections(self.directory / command)
+                root = str(Path(self.temp.name) / command)
+                binding = {"root": root, "launcher": root + "/bin/" + command,
+                           "home": root + "/app", "origin": "https://localhost:8941",
+                           "caFingerprint": "fixture-root"}
+                connection = Connection.create("This computer", binding["origin"], local=True, binding=binding)
+                registry.add(connection)
+                reopened = Connections(self.directory / command)
+                self.assertEqual(reopened.items[connection.id], connection)
+                self.assertEqual(reopened.items[connection.id].binding, binding)
+                for invalid in (root + "/other/amplifier", "/usr/bin/amplifier", root + "/bin/other"):
+                    with self.assertRaises(ValueError):
+                        Connection.create("This computer", binding["origin"], local=True,
+                                          binding={**binding, "launcher": invalid})
+
     def test_registry_persists_existing_preferences_without_host_credentials(self):
         registry = Connections(self.directory)
         self.assertFalse(registry.tempo_visible)

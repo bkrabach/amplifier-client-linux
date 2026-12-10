@@ -17,7 +17,7 @@ class Setup:
     def available(self):
         return self.launcher.is_file()
 
-    def run(self, *, make_private=False):
+    def run(self, *, make_private=False, repair=False, home=None, no_start=False):
         if not self._lock.acquire(blocking=False):
             raise ValueError("Setup is already running. Wait for its result.")
         try:
@@ -26,6 +26,14 @@ class Setup:
                     or info.st_uid not in {0, os.getuid()} or info.st_mode & 0o022):
                 raise ValueError("The installed Amplifier setup entry needs repair.")
             args = [str(self.launcher), "--yes", "--json", "--no-open", "--native-client"]
+            if repair:
+                args.extend(["--repair", "--adopt-existing"])
+                if home is not None:
+                    if not Path(home).is_absolute():
+                        raise ValueError("Repair needs the saved installation’s absolute data folder.")
+                    args.extend(["--existing-home", str(home)])
+                if no_start:
+                    args.append("--no-start")
             if make_private:
                 args.append("--make-shared-private")
             # The canonical owner supplies phase limits and durable recovery.

@@ -35,6 +35,19 @@ class SetupTest(unittest.TestCase):
                 self.assertEqual(self.setup.run()["status"], status)
                 self.assertEqual(run.call_count, 1)
 
+    def test_explicit_external_repair_keeps_saved_target_and_stopped_choice(self):
+        body = {"schemaVersion": 1, "ok": False, "status": "unknown"}
+        home = self.root / "saved data"
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, json.dumps(body).encode(), b"")) as run:
+            self.assertEqual(self.setup.run(repair=True, home=home, no_start=True), body)
+            self.assertEqual(run.call_args.args[0], [str(self.launcher), "--yes", "--json", "--no-open", "--native-client",
+                             "--repair", "--adopt-existing", "--existing-home", str(home), "--no-start"])
+            self.assertEqual(run.call_count, 1)
+            self.assertNotIn("timeout", run.call_args.kwargs)
+        with patch("subprocess.run") as run, self.assertRaises(ValueError):
+            self.setup.run(repair=True, home="relative")
+        run.assert_not_called()
+
     def test_success_requires_explicit_native_completion(self):
         for native, accepted in [(None, False), (False, False), (True, True)]:
             value = {"schemaVersion": 1, "ok": True, "status": "ready", "nativeClient": native}

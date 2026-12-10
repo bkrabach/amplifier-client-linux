@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -13,10 +14,22 @@ class LocalServiceTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.launcher = self.root / "bin/amplifier"
+        self.launcher.parent.mkdir()
+        self.launcher.write_text("#!/bin/sh\nexit 0\n")
+        self.launcher.chmod(0o700)
+        self.record()
         self.service = LocalService(self.root)
-        self.service.launcher.parent.mkdir()
-        self.service.launcher.write_text("#!/bin/sh\nexit 0\n")
-        self.service.launcher.chmod(0o700)
+
+    def record(self, **changes):
+        value = {"schemaVersion": 1, "kind": "packaged-posix-host", "phase": "complete",
+                 "root": str(self.root), "home": str(self.root / "app"),
+                 "launcher": str(self.launcher),
+                 "launcherSha256": hashlib.sha256(self.launcher.read_bytes()).hexdigest(), **changes}
+        path = self.root / "consumer-installation.json"
+        path.write_text(json.dumps(value))
+        path.chmod(0o600)
+        return path
 
     def state(self, ready=True, **changes):
         value = {"schemaVersion": 1, "ok": ready, "root": str(self.root),
@@ -31,7 +44,7 @@ class LocalServiceTest(unittest.TestCase):
     def test_start_reuses_confirmed_running_service(self):
         with patch.object(self.service, "_command", return_value=self.state()) as command:
             self.assertTrue(self.service.start()["ok"])
-        command.assert_called_once_with(["--consumer-setup-observe"])
+        command.assert_called_once_with(["--consumer-setup-observe"], read_only=True)
 
     def test_start_stopped_service_through_canonical_owner_then_observe(self):
         with patch.object(self.service, "_command", side_effect=[self.state(False), {}, self.state()]) as command:
@@ -100,18 +113,57 @@ class LocalServiceTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.service.observe()
 
-    def test_command_timeout_does_not_kill_or_repeat_effect(self):
+    def test_issued_effects_wait_for_completion_without_outer_timeout(self):
+        for action in ("start", "stop", "restart", "check", "update"):
+            process = Mock(returncode=0)
+            process.communicate.return_value = (b'{"ok":true}', b'')
+            before = self.state(action != "start")
+            after = self.state(action != "stop")
+            with self.subTest(action=action), patch.object(self.service, "_observe", side_effect=[before, after]), \
+                    patch("subprocess.Popen", return_value=process) as spawn:
+                if action in {"check", "update"}:
+                    self.assertTrue(self.service.maintenance(action)["ok"])
+                else:
+                    self.assertEqual(getattr(self.service, action)(), after)
+                spawn.assert_called_once()
+                process.communicate.assert_called_once_with()
+                process.kill.assert_not_called()
+                process.terminate.assert_not_called()
+                self.assertIsNone(self.service._pending)
+
+    def test_read_timeout_retains_child_and_blocks_effect_until_read_settles(self):
         process = Mock()
         process.communicate.side_effect = subprocess.TimeoutExpired("fixture", 120)
         process.poll.return_value = None
         with patch("subprocess.Popen", return_value=process) as spawn:
             with self.assertRaisesRegex(ValueError, "not finished"):
-                self.service._command(["service", "stop"], structured=False)
+                self.service.observe()
             with self.assertRaisesRegex(ValueError, "still running"):
-                self.service._command(["service", "stop"], structured=False)
+                self.service.stop()
         spawn.assert_called_once()
+        process.communicate.assert_called_once_with(timeout=120)
         process.kill.assert_not_called()
         process.terminate.assert_not_called()
+        process.poll.return_value = 0
+        process.communicate.side_effect = None
+        process.communicate.return_value = (b'{}', b'')
+        completed = Mock(returncode=0)
+        completed.communicate.return_value = (json.dumps(self.state(False)).encode(), b'')
+        with patch("subprocess.Popen", return_value=completed) as spawn:
+            self.assertFalse(self.service.stop()["ok"])
+        # The old read was drained; the confirmed stopped state needs no Stop.
+        self.assertEqual(spawn.call_count, 2)
+        self.assertTrue(all(call.args[0] == [str(self.launcher), "--consumer-setup-observe"]
+                            for call in spawn.call_args_list))
+        self.assertIsNone(self.service._pending)
+
+    def test_explicit_status_read_keeps_its_timeout(self):
+        process = Mock(returncode=0)
+        process.communicate.return_value = (b'{"ok":true}', b'')
+        with patch.object(self.service, "_observe", return_value=self.state()), \
+                patch("subprocess.Popen", return_value=process):
+            self.assertTrue(self.service.maintenance("status")["ok"])
+        process.communicate.assert_called_once_with(timeout=120)
 
     def test_launcher_not_writable_by_other_users(self):
         self.service.launcher.chmod(0o777)
@@ -121,7 +173,78 @@ class LocalServiceTest(unittest.TestCase):
 
     def test_actual_launcher_argv_and_empty_stop_output(self):
         self.service.launcher.write_text("#!/bin/sh\n[ \"$1\" = service ] && [ \"$2\" = stop ] && [ \"$#\" = 2 ]\n")
+        self.record()
         self.service._command(["service", "stop"], structured=False)
+
+    def test_current_and_legacy_names_come_only_from_record(self):
+        self.assertEqual(self.service.launcher, self.launcher)
+        old = self.launcher.with_name("amplifier-unified")
+        old.write_bytes(self.launcher.read_bytes())
+        old.chmod(0o700)
+        # Both names may exist. Only the private record selects one.
+        self.record(launcher=str(old))
+        self.assertEqual(self.service.launcher, old)
+        old.unlink()
+        with patch("subprocess.Popen") as run, self.assertRaises(OSError):
+            self.service.observe()
+        run.assert_not_called()
+        self.assertTrue(self.launcher.exists())
+
+    def test_missing_foreign_or_changed_record_never_tries_another_command(self):
+        for changes in [{"launcher": "/usr/bin/python3"}, {"root": "/another"},
+                        {"phase": "prepared"}, {"launcherSha256": "0" * 64}]:
+            with self.subTest(changes=changes):
+                self.record(**changes)
+                with patch("subprocess.Popen") as run, self.assertRaises(ValueError):
+                    self.service.observe()
+                run.assert_not_called()
+        self.record().unlink()
+        self.assertFalse(self.service.available())
+        self.assertIsNotNone(self.service.issue)
+
+    def test_record_alias_and_public_permissions_refuse_without_repair(self):
+        path = self.record()
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            self.service.observe()
+        path.unlink()
+        path.symlink_to(self.launcher)
+        with self.assertRaises(OSError):
+            self.service.observe()
+        self.assertTrue(path.is_symlink())
+
+    def test_default_roots_are_discovered_without_choosing_between_installations(self):
+        with patch("pathlib.Path.home", return_value=self.root):
+            service = LocalService()
+            self.assertEqual(service.root, self.root / ".local/share/amplifier")
+            self.assertFalse(service.available())
+            self.assertIsNone(service.issue)
+            legacy = self.root / ".local/share/amplifier-unified"
+            legacy.mkdir(parents=True)
+            self.assertEqual(service.root, legacy)
+            (legacy.parent / "amplifier").mkdir()
+            self.assertFalse(service.available())
+            self.assertIn("More than one", service.issue)
+
+    def test_maintenance_is_one_canonical_request_and_preserves_unknown_receipt(self):
+        unknown = {"ok": False, "status": "unknown", "accepted": None, "completed": False,
+                   "id": "original-request", "message": "Read service status before trying again."}
+        for action, command in [("check", ["update", "--check", "--json"]),
+                                ("update", ["update", "--json"]),
+                                ("status", ["service", "status", "--json"])]:
+            with self.subTest(action=action), patch.object(self.service, "_command", side_effect=[self.state(), unknown]) as run:
+                self.assertEqual(self.service.maintenance(action), unknown)
+                self.assertEqual([call.args[0] for call in run.call_args_list], [["--consumer-setup-observe"], command])
+
+    def test_stopped_updates_need_start_and_repair_is_not_a_service_update(self):
+        for action in ("check", "update"):
+            with patch.object(self.service, "_command", return_value=self.state(False)) as run:
+                with self.assertRaisesRegex(ValueError, "Start Amplifier"):
+                    self.service.maintenance(action)
+                self.assertEqual(run.call_count, 1)
+        with patch.object(self.service, "_command") as run, self.assertRaises(ValueError):
+            self.service.maintenance("repair")
+        run.assert_not_called()
 
     def test_bound_identity_changes_are_refused_before_lifecycle_effect(self):
         original = self.state()
@@ -134,7 +257,7 @@ class LocalServiceTest(unittest.TestCase):
                         patch.object(self.service, "_command", return_value=self.state(**changes)) as run:
                     with self.assertRaisesRegex(ValueError, "installation changed"):
                         command()
-                    run.assert_called_once_with(["--consumer-setup-observe"])
+                    run.assert_called_once_with(["--consumer-setup-observe"], read_only=True)
 
 
 if __name__ == "__main__":

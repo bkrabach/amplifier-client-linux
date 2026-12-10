@@ -87,3 +87,89 @@ after WebKit repainted at 200%. The explicit software-renderer fixture paints
 them correctly. That is scoped test evidence, not a product graphics override;
 the ordinary physical-desktop compositor path remains to be qualified before
 calling the Ubuntu visual behavior released.
+
+## Native Settings and lifecycle parity
+
+Local Ubuntu ARM64 source qualification passes 47 unit cases, 16 actual
+GTK/setup/tray cases and 15 actual WebKit workspace cases. The desktop entry
+also passes `desktop-file-validate`. Settings remains accessible with no local
+service; observed running, stopped, unknown and busy states control lifecycle
+actions. Current and legacy launcher names round-trip without migration, and
+only the private installation record selects the command.
+
+The earlier separate-window WebKit case opened Settings with the registration's
+cookie session, preserved the work draft and Settings edits, focused a retained
+inactive computer page, and kept a former Settings window's new work untouched.
+That evidence does not qualify the current same-window Settings path. Maintenance
+checks distinguish accepted, unknown and completed outcomes, require a status
+read before another action, refresh changed component evidence even with the same
+status title, and retain stopped preference across explicit external repair
+recovery. The existing fixed setup adapter is exercised with synthetic results.
+
+All local runs passed; intermediate runs remain retained. Final setup checks
+were repeated only for the subsequent request/status and uncertain-repair
+presentation changes. One additional failed-Open check confirms that stale ready
+state becomes unknown, without a repeated command. The unit and WebKit results are reused for their unchanged
+affected paths. GTK deprecation and transient accessibility/D-Bus shutdown
+warnings are retained in the logs. The existing clipboard case passed on this
+run; its previously documented intermittent behavior is not declared repaired.
+No package installation, live service, trust change, credential or model call was
+performed. This is local source/fixture evidence, not integrated package, physical
+desktop, x86-64 or release acceptance. Actual OS dependency delivery remains the
+separate integrated-installer qualification.
+
+The final native-mode adjustment routes every explicit Repair through the
+installed Setup owner with `--native-client`, rather than the service CLI's
+browser-mode repair path. The affected local-service cases and five native
+Settings cases pass after that correction; both healthy and damaged commands use
+the same Setup owner and preserve saved identity and stopped preference.
+
+The local-command follow-up passes 23 affected unit cases and one actual GTK
+delayed-update case. Issued Start, Stop, Restart, update checks and updates await
+the installed owner's result with no outer effect timer. The delayed native
+callback keeps controls busy and refuses another action or Quit until completion.
+Passive observation and explicit status retain their 120-second bounds; a slow
+read is retained and drained before another command. Setup already has no outer
+timer and is unchanged. No installed service or guest was exercised by this check.
+
+## Current-window Settings
+
+Settings now uses the current window and retained web document. The version-2
+presentation reports only the actually mounted Settings group; native preferences
+accompany that group. Fixed Settings URLs enter the existing LaunchQueue receiver
+without reload. Stopped or unavailable computers keep their document hidden and
+offer all six native groups in the same window. Explicit Open returns to that
+document when the computer is ready; opening Settings never starts a service.
+
+Source checks pass 55 ordinary cases, including real JavaScript adapter checks,
+and ten GTK controls that do not create a WebView. The first installed guest run
+passed 16 of 17 workspace cases and all 17 setup cases. Its Settings transition
+failure exposed a real allocation bug: GTK4's Overlay layout manager did not call
+the widget allocation override. The existing layout manager now reports actual
+view sizes. A test-only resize listener alone had not repaired that failure.
+
+The corrected complete package was installed in a disposable Ubuntu ARM64 guest.
+Its 17 installed file hashes and normal AppArmor profile matched the package.
+Three affected WebKit cases passed, covering same-document drafts/accounts,
+stopped Settings and header/frame isolation; the allocation regression also
+passed. The visible app then completed one ordinary Repair of an existing
+installation, preserving stopped preference, all protected config/registration
+files and every SQLite database/table hash. Explicit native Start, rendered
+web/native Settings in the same window, Stop and confirmed Quit passed. No model,
+new sign-in, trust change or provider credential was used. Starting the app and
+opening the real web page changed view/command/projection/lease/catalog records
+and browser shared-memory files; final byte-identical state is not claimed.
+This is existing-install Repair, not fresh-install acceptance.
+
+That visible journey exposed confusing offline copy and window controls ending at
+the narrowed web view. A follow-up uses the existing full-window titlebar while
+native Settings is visible, clarifies the available local preferences and labels
+the known-stopped action **Start Amplifier**. A separate first-Open regression
+proved that an already-running current computer with no loaded page stayed blank;
+it now loads once while later Open preserves the document. Five affected native
+cases pass. The chrome fixture now compares actual GTK bounds, including CSD
+padding, and distinguishes invalid input from a subsequent valid response.
+Original failures and the refused pre-test transfer invocation remain retained.
+These final native adjustments have source/fixture and tiny-package proof; their
+complete-package composition remains a separate result. No Repair or model
+journey was repeated for these changes, and no kept-host security policy changed.

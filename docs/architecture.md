@@ -28,8 +28,13 @@ unknown results reopen the canonical setup operation instead of replaying effect
 Setup's existing phase limits and journal own recovery; closing a window keeps
 setup running, and Quit waits for its result.
 
-**Open this computer** uses the managed installation at
-`~/.local/share/amplifier-unified`, or the existing installation returned by setup.
+**Open this computer** uses the saved installation returned by setup. Without a
+saved binding it inspects the recognized per-user folders `amplifier`,
+`amplifier-unified` and `amplifier-host`; multiple existing folders are a refusal,
+not a selection. The private completed installation record selects the exact
+`bin/amplifier` or legacy `bin/amplifier-unified` command. Its owner, direct path
+and recorded bytes are checked before execution. No PATH search, command fallback
+or folder renaming changes an existing installation.
 `--consumer-setup-observe` independently verifies its binding
 and authenticated service health. Its `service start`, `service stop`, and
 `service restart` commands own lifecycle. The adapter never reads control tokens,
@@ -41,16 +46,19 @@ A changed binding stops lifecycle effects and keeps the old sign-in and windows.
 The native registry never accepts a remote server's filesystem path as authority.
 
 The current observation has no active-work count. Stop, Restart and managed Quit
-therefore always ask about possible interruption. A command timeout retains the
-original child and blocks another command while it runs. The adapter observes
-the outcome afterward; it does not kill the command or retry an uncertain effect.
+therefore always ask about possible interruption. Issued Start, Stop, Restart,
+update checks and updates wait for the installed owner's result, keeping native
+controls busy; there is no outer effect timeout. Read-only observation and status
+commands keep their 120-second limit. A timed-out read retains its original child
+and blocks another command until it can be drained. The adapter observes the
+outcome afterward; it does not kill a command or retry an uncertain effect.
 The UI retains management responsibility even when an attempted Start is uncertain.
 
 Config lives in `$XDG_CONFIG_HOME/amplifier-desktop` and website data in
 `$XDG_DATA_HOME/amplifier-desktop/<registration-id>`. Defaults use the normal
 per-user `.config` and `.local/share` folders. Both application folders must be
-private. Saving uses atomic replacement. Forgetting first closes that computer's
-windows and clears its WebKit website data, then removes the registration. It
+private. Saving uses atomic replacement. Forgetting requires that computer's
+windows to be closed, then clears its WebKit website data and removes the registration. It
 never deletes or stops remote work.
 
 The Debian package has no service/trust/account postinstall effects. It installs
@@ -60,7 +68,7 @@ works with remote computers or an existing local installation.
 
 The application menu and native tray reopen the workspace after all windows close.
 The tray uses Gio's existing D-Bus connection; desktops without a tray retain the
-same controls in Computers. A bound local service is passively observed every
+same controls in Settings. A bound local service is passively observed every
 30 seconds, never started by a background launch. Unchanged status does not
 rebuild controls. A passive status read never takes the lifecycle action's busy
 state: an explicit Open is admitted once and the existing service lock serializes
@@ -69,6 +77,57 @@ Local setup enables the native XDG background entry for a fresh
 installation only; an existing disabled or externally managed entry is preserved.
 The visible startup choice controls this native entry, not the service owner's
 separate sign-in preference. Remote-only use creates no local startup entry.
+
+## Settings and maintenance
+
+The app menu, Ctrl+, and tray open Settings in the current workspace window.
+With no window, the existing workspace owner creates one. All six groups
+remain accessible without a running service or saved computer. General owns the existing native
+startup preference and state-aware service controls; Computers owns the existing
+registry. Appearance and Privacy explain native boundaries and use the host's
+existing editors for host settings. Unsupported notification or Tempo controls
+are not simulated.
+
+Host settings use the fixed `?settings` or `?settings=<page>` URL-only LaunchQueue
+entry in the current retained document. The shared client owns guarded navigation,
+dirty editors and the latest intent. The adapter preserves any engine launch
+consumer, binds a document token and monotonic revision, and drops accepted or
+retired deliveries rather than replaying them on reconnect. No reload, second
+Settings document or computer change is used to open Settings.
+
+The version-2 layout reports the actual visible Settings group. Its closed
+`null`/`{group}` shape carries no values or commands. The current window places
+native preferences beside that group, or below it at narrow widths, with explicit
+Ubuntu/connected-computer scope. Hidden Settings removes those controls. A failed
+or stopped host keeps the document and drafts while the same window shows native
+groups and explicit Start, Reconnect and Repair. No saved computer needs to be
+invented for that offline surface. The existing startup, connection, setup and
+service owners alone execute native actions after the person's gesture.
+While the native panel is visible, the existing full-window titlebar keeps window
+controls at the window edge. The retained document still reports its Settings
+group through version 2 with no draggable header rectangle; closing Settings
+restores the integrated header without resetting the document. The offline action
+says **Start Amplifier** only for an observed stopped local service; all other
+connections retain **Reconnect** and the same identity and busy guards.
+
+Updates & repair uses the recorded installed launcher for `service status
+--json`, `update --check --json`, and `update --json`. The existing owner
+authenticates the service and decides update policy.
+An accepted request is not completion; its original result and message stay
+visible until the person refreshes status. Accepted or unknown requests require
+a confirmed status read before another maintenance action. Native Repair uses
+the existing fixed `/usr/bin/amplifier-setup` entry with `--native-client` and
+`--no-open`, retaining the saved data-folder target and the owner's unknown-result
+recovery. A confirmed stopped service keeps `--no-start`, including when explicitly
+checking an uncertain repair. This also works when the old launcher is damaged;
+there is no try-another-command fallback. Unknown or unavailable status never
+enables Start/Stop on an assumption. Repair is always an explicit action.
+
+APT owns the desktop app and WebKit updates; this UI does not claim either is
+current. The `.deb` declares Python, GI, GTK4, WebKit6 and AppArmor dependencies;
+it does not contain those operating-system packages. Offline use needs a
+qualified Ubuntu dependency baseline or separately supplied OS packages. Managed
+devices use their normal Ubuntu package policy, not a PyPI fallback.
 
 Fresh HTTPS still requires Ubuntu's normal trust setup. The workspace exposes the
 canonical local public-certificate guide after an engine TLS refusal; it never
@@ -97,6 +156,9 @@ setting is enabled. File selection and download save/cancel use GTK dialogs.
 Untrusted TLS is a load error, never an allowance. Cross-origin user links go to
 the default browser; automatic cross-origin navigation stays blocked. A web-based
 sign-in requiring cross-origin interaction can use that browser's separate session.
+The host's inline `about:srcdoc` Appearance previews keep WebKit's iframe sandbox
+and CSP. That internal document address grants no external-navigation, popup or
+native-bridge permission.
 
 ## Integrated window header
 

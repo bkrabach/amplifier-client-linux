@@ -27,12 +27,24 @@ package alone does not contain that service installer.
 - **Open in default browser** keeps the same computer and page. Your browser has
   its own sign-in.
 - Closing a window keeps work running. Open Amplifier again to return.
-- The tray offers Open, Computers and local service controls. The same controls
-  remain available in Computers when the desktop does not provide a tray.
+- **Settings** (Ctrl+,) is available from the app menu and tray even when the
+  service is stopped. Its six groups cover the app, saved computers and the
+  selected computer's settings, without replacing an unfinished chat or edit.
+- The tray offers Open, Settings and local service controls. The same controls
+  remain available in Settings when the desktop does not provide a tray.
 - **Keep Amplifier available at sign-in** starts the native app quietly.
   Existing startup choices stay unchanged.
 - **Quit Amplifier** stops the local service this app explicitly manages, after
   confirmation. Remote computers keep running.
+- **Updates & repair** shows the installed service's observed status and offers
+  its normal update and repair actions. A requested update may still be running;
+  use **Refresh status** to follow it. Ubuntu manages the desktop app and WebKit
+  separately, so their update status is not claimed here.
+
+The Debian package requires Ubuntu's Python, GTK4, WebKit6 and AppArmor packages.
+It does not bundle the operating system dependencies. For offline or managed
+installation, supply those through your normal Ubuntu package process first;
+the app does not download Python packages from PyPI.
 
 The app keeps one private computer list and separate web sign-ins per registration.
 It does not copy browser cookies, API keys or chat history. Certificate errors

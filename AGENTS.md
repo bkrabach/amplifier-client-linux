@@ -12,9 +12,11 @@ copy Unified's web client, build an agent runtime, read host control tokens, add
 a general JavaScript command bridge, copy browser cookies, weaken TLS, or replace canonical service
 operations with process or systemctl commands.
 
-The narrow shared window-presentation adapter is allowed: header geometry and
-opening the native computer menu only. Its isolated main-frame boundary must
-not expose credentials, service operations or the saved connection list.
+The narrow shared window-presentation adapter is allowed: header geometry,
+opening the native computer menu, and version-2 visible Settings-group reports.
+Its isolated main-frame boundary must not expose credentials, service operations
+or the saved connection list. Native Settings uses the separate fixed URL-only
+LaunchQueue path into the current retained document. Local controls stay native.
 
 Keep computer/account/session identity attached to each window, permission,
 download and callback. Reopening must preserve drafts. Uncertain service results

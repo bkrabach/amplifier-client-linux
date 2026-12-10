@@ -75,7 +75,9 @@ class Connection:
                     or binding["origin"] != address
                     or any(not isinstance(binding[k], str) or not Path(binding[k]).is_absolute()
                            for k in ("root", "launcher", "home"))
-                    or Path(binding["launcher"]) != Path(binding["root"]) / "bin/amplifier-unified"
+                    or binding["launcher"] not in {
+                        str(Path(binding["root"]) / "bin/amplifier"),
+                        str(Path(binding["root"]) / "bin/amplifier-unified")}
                     or any(any(ord(c) < 32 for c in binding[k]) for k in ("root", "launcher", "home"))
                     or not isinstance(binding["caFingerprint"], str)):
                 raise ValueError("The saved local installation binding is invalid.")
