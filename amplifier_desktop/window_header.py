@@ -162,6 +162,9 @@ class WindowHeader:
             self.popover = None
 
     def set_integrated(self, active):
+        # Settings spans the web document and native panel. Keep window controls
+        # at the whole window's edge using the existing native titlebar.
+        active = active and not self.window.settings_panel.get_visible()
         self.integrated = active
         self.fallback.set_visible(not active)
         self.titlebar.set_visible(not active)
@@ -192,7 +195,8 @@ class WindowHeader:
             control.set_visible(visible)
         left, right = sizes[0][0], sizes[1][0]
         title_height = max(36, sizes[0][1], sizes[1][1])
-        visible = not self.window.is_fullscreen() and width * scale > left + right + 32
+        visible = (not self.window.settings_panel.get_visible()
+                   and not self.window.is_fullscreen() and width * scale > left + right + 32)
         rect = {"x": left / scale, "y": 0, "width": width - (left + right) / scale,
                 "height": min(title_height / scale, height)} if visible else None
         value = {"version": 2, "origin": self.origin(page), "visible": visible, "rect": rect,

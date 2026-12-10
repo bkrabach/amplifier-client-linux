@@ -142,8 +142,34 @@ offer all six native groups in the same window. Explicit Open returns to that
 document when the computer is ready; opening Settings never starts a service.
 
 Source checks pass 55 ordinary cases, including real JavaScript adapter checks,
-and ten GTK controls that do not create a WebView. The same-document/draft/account
-and explicit Open cases await the installed package's full WebKit run in the
-allocated disposable Ubuntu guest. No kept-host sandbox policy is changed to run
-these checks. Source, installed fixture, ordinary Repair and visible desktop
-acceptance remain separate results.
+and ten GTK controls that do not create a WebView. The first installed guest run
+passed 16 of 17 workspace cases and all 17 setup cases. Its Settings transition
+failure exposed a real allocation bug: GTK4's Overlay layout manager did not call
+the widget allocation override. The existing layout manager now reports actual
+view sizes. A test-only resize listener alone had not repaired that failure.
+
+The corrected complete package was installed in a disposable Ubuntu ARM64 guest.
+Its 17 installed file hashes and normal AppArmor profile matched the package.
+Three affected WebKit cases passed, covering same-document drafts/accounts,
+stopped Settings and header/frame isolation; the allocation regression also
+passed. The visible app then completed one ordinary Repair of an existing
+installation, preserving stopped preference, all protected config/registration
+files and every SQLite database/table hash. Explicit native Start, rendered
+web/native Settings in the same window, Stop and confirmed Quit passed. No model,
+new sign-in, trust change or provider credential was used. Starting the app and
+opening the real web page changed view/command/projection/lease/catalog records
+and browser shared-memory files; final byte-identical state is not claimed.
+This is existing-install Repair, not fresh-install acceptance.
+
+That visible journey exposed confusing offline copy and window controls ending at
+the narrowed web view. A follow-up uses the existing full-window titlebar while
+native Settings is visible, clarifies the available local preferences and labels
+the known-stopped action **Start Amplifier**. A separate first-Open regression
+proved that an already-running current computer with no loaded page stayed blank;
+it now loads once while later Open preserves the document. Five affected native
+cases pass. The chrome fixture now compares actual GTK bounds, including CSD
+padding, and distinguishes invalid input from a subsequent valid response.
+Original failures and the refused pre-test transfer invocation remain retained.
+These final native adjustments have source/fixture and tiny-package proof; their
+complete-package composition remains a separate result. No Repair or model
+journey was repeated for these changes, and no kept-host security policy changed.

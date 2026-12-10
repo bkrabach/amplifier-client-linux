@@ -103,6 +103,12 @@ or stopped host keeps the document and drafts while the same window shows native
 groups and explicit Start, Reconnect and Repair. No saved computer needs to be
 invented for that offline surface. The existing startup, connection, setup and
 service owners alone execute native actions after the person's gesture.
+While the native panel is visible, the existing full-window titlebar keeps window
+controls at the window edge. The retained document still reports its Settings
+group through version 2 with no draggable header rectangle; closing Settings
+restores the integrated header without resetting the document. The offline action
+says **Start Amplifier** only for an observed stopped local service; all other
+connections retain **Reconnect** and the same identity and busy guards.
 
 Updates & repair uses the recorded installed launcher for `service status
 --json`, `update --check --json`, and `update --json`. The existing owner

@@ -261,6 +261,9 @@ class NativeSetupTest(unittest.TestCase):
             for group in SETTINGS_GROUPS:
                 self.app.settings(group)
                 self.assertEqual(self.app.workspaces[-1].settings_stack.get_visible_child_name(), group)
+                self.assertIn("Preferences for this Ubuntu app are available here",
+                              self.app.workspaces[-1].settings_scope.get_text())
+                self.assertFalse(self.app.workspaces[-1].reconnect.get_visible())
             observe.assert_not_called()
             start.assert_not_called()
             setup.assert_not_called()

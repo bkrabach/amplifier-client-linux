@@ -213,6 +213,20 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertTrue(work.settings_panel.get_visible())
         self.assertFalse(work.offline_settings)
         self.assertEqual(work.settings_group, "ai")
+        spin(lambda: work.header.state is not None and not work.header.state["visible"])
+        self.assertFalse(work.header.integrated)
+        self.assertTrue(work.header.titlebar.get_visible())
+        self.assertIsNone(work.header.state["rect"])
+        self.assertTrue(all(not control.get_visible() for control in work.header.controls))
+        # GTK's CSD padding is outside the HeaderBar. Its actual bounds must
+        # span both content owners, rather than end at the narrowed WebView.
+        header_valid, header_bounds = work.header.titlebar.compute_bounds(work)
+        panel_valid, panel_bounds = work.settings_panel.compute_bounds(work)
+        view_valid, view_bounds = work.view.compute_bounds(work)
+        self.assertTrue(header_valid and panel_valid and view_valid)
+        self.assertLessEqual(header_bounds.get_x(), view_bounds.get_x())
+        self.assertGreaterEqual(header_bounds.get_x() + header_bounds.get_width(),
+                                panel_bounds.get_x() + panel_bounds.get_width())
         # The actual visible page, not a requested native destination, chooses
         # which local controls accompany a retained dirty editor.
         js(work.view, "window.editorDraft='unfinished AI edit';settingsGroup='privacy';settingsLayout();true")
@@ -260,14 +274,50 @@ class NativeWorkspaceTest(unittest.TestCase):
         js(work.view, "settingsVisible=false;settingsLayout();true")
         spin(lambda: work.mounted_settings is None)
         self.assertFalse(work.settings_panel.get_visible())
+        spin(lambda: work.header.integrated and work.header.state["visible"])
+        self.assertFalse(work.header.titlebar.get_visible())
+        self.assertEqual(js(work.view, "fixtureDocument"), document)
         js(work.view, "settingsVisible=true;settingsLayout();true")
         spin(lambda: work.mounted_settings == {"group": "updates"})
+        # Observe refusal independently of the fixture's later valid resize
+        # response, then prove ordinary valid presentation can recover.
+        js(work.view, "removeEventListener('amplifier-window-changed',settingsLayout);"
+                      "removeEventListener('resize',settingsLayout);true")
         js(work.view, "amplifierWindow.postMessage({version:2,type:'layout',revision:amplifierWindow.getState().revision,"
            "viewport:{width:innerWidth,height:innerHeight},dragRegions:[],background:null,settings:{group:'privacy',command:'stop'}});true")
         spin(lambda: not work.header.integrated and work.mounted_settings is None)
         self.assertEqual([call for call in self.local.method_calls
                           if call[0] in {"start", "stop", "restart", "maintenance"}], native_effects)
         self.assertEqual(js(work.view, "draft.value"), "unsent work")
+        js(work.view, "addEventListener('amplifier-window-changed',settingsLayout);"
+                      "addEventListener('resize',settingsLayout);settingsLayout();true")
+        work.header.queue_geometry()
+        spin(lambda: work.mounted_settings == {"group": "updates"}
+             and work.header.state is not None and not work.header.state["visible"])
+        self.assertFalse(work.header.integrated)
+        self.assertEqual(js(work.view, "fixtureDocument"), document)
+
+    def test_open_current_ready_unloaded_computer_loads_once(self):
+        connection = Connection.create("Ready", self.address, local=True, retained_local_http=True)
+        self.app.registry.items[connection.id] = connection
+        work = Workspace(self.app, connection)
+        self.app.workspaces.append(work)
+        self.windows.append(work)
+        work.present()
+        work.show_offline_settings("computers")
+        view = work.view
+        self.assertIsNone(view.get_uri())
+        work.open_computer(connection.id)
+        self.assertIsNotNone(view.get_uri())
+        spin(lambda: view.get_title() == "Workspace fixture" and not view.is_loading())
+        self.settings_page(work)
+        document = js(view, "fixtureDocument")
+        js(view, "draft.value='ready computer draft';true")
+        work.open_computer(connection.id)
+        self.assertFalse(work.offline_settings)
+        self.assertIs(work.view, view)
+        self.assertEqual(js(view, "fixtureDocument"), document)
+        self.assertEqual(js(view, "draft.value"), "ready computer draft")
 
     def test_stopped_service_settings_keep_same_window_and_document(self):
         work = self.window()
@@ -276,10 +326,12 @@ class NativeWorkspaceTest(unittest.TestCase):
         js(view, "draft.value='keep while stopped';true")
         windows = tuple(self.app.workspaces)
         ready = self.app.local_ready
+        state = self.app.local_state
         effects = [call for call in self.local.method_calls
                    if call[0] in {"start", "stop", "restart", "maintenance"}]
         try:
             self.app.local_ready = False
+            self.app.local_state = "stopped"
             work.open_settings("updates")
             self.assertTrue(work.offline_settings)
             self.assertTrue(work.settings_panel.get_visible())
@@ -288,6 +340,18 @@ class NativeWorkspaceTest(unittest.TestCase):
                 work.show_offline_settings(group)
                 self.assertEqual(work.settings_group, group)
                 self.assertIn(group, work.settings_pages)
+                self.assertEqual(work.reconnect.get_label(), "Start Amplifier")
+                self.assertIn("Preferences for this Ubuntu app are available here", work.settings_scope.get_text())
+            self.app.local_state = "unknown"
+            work.refresh_settings()
+            self.assertEqual(work.reconnect.get_label(), "Reconnect")
+            self.app.local_busy = True
+            work.refresh_settings()
+            self.assertFalse(work.reconnect.get_sensitive())
+            self.app.local_busy = False
+            self.app.local_state = "running"
+            work.refresh_settings()
+            self.assertEqual(work.reconnect.get_label(), "Reconnect")
             self.assertIs(work.view, view)
             self.assertEqual(work.connection, connection)
             self.assertEqual(js(view, "draft.value"), "keep while stopped")
@@ -323,6 +387,8 @@ class NativeWorkspaceTest(unittest.TestCase):
             self.assertEqual(tuple(self.app.workspaces), windows)
         finally:
             self.app.local_ready = ready
+            self.app.local_state = state
+            self.app.local_busy = False
 
     def test_native_header_handshake_switching_and_frame_isolation(self):
         first = self.window()

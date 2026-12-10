@@ -150,6 +150,8 @@ class Workspace(Gtk.ApplicationWindow):
             self.owner.open_local(present=False, on_ready=ready)
         else:
             self.select_connection(ident)
+            if self.view and not self.view.get_uri():
+                self.load()
 
     def select_connection(self, ident):
         if ident in self.owner.forgetting or ident not in self.owner.registry.items:
@@ -269,9 +271,13 @@ class Workspace(Gtk.ApplicationWindow):
         self.reconnect.set_visible(self.active is not None)
         self.reconnect.set_sensitive(not self.owner.local_busy and not self.owner.setup_busy)
         name = self.connection.name if self.connection else None
+        stopped = self.connection is not None and self.connection.local and self.owner.local_state == "stopped"
+        self.reconnect.set_label("Start Amplifier" if stopped else "Reconnect")
         self.settings_scope.set_text(
-            (f"Settings on {name} are unavailable here. Use Start, Reconnect or Repair."
-             if name else "Connect a computer to open its settings.")
+            ("Preferences for this Ubuntu app are available here. " +
+             ("Start Amplifier to open this computer’s settings." if stopped else
+              f"Reconnect to {name} to open its settings." if name else
+              "Connect a computer to open its settings."))
             if self.offline_settings else
             f"Preferences here stay on this Ubuntu computer. {name} has its own settings.")
         self.owner.populate_settings(self)
@@ -301,6 +307,7 @@ class Workspace(Gtk.ApplicationWindow):
         self.settings_panel.set_size_request(
             340 if shown and not self.offline_settings and not stacked else -1,
             min(300, max(180, self.content.get_height() // 3)) if stacked else -1)
+        self.header.queue_geometry()
 
     def refresh_settings(self):
         if (self.settings_panel.get_visible() and self.connection and self.connection.local
@@ -1147,7 +1154,6 @@ class Amplifier(Gtk.Application):
         elif self.local_managed:
             box.append(Gtk.Label(label=self.local_status, xalign=0))
         general = window.settings_pages["general"]
-        general.append(Gtk.Label(label="This Ubuntu app", xalign=0))
         general.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
         if self.local.issue:
             general.append(Gtk.Label(label=self.local.issue, xalign=0, wrap=True))
@@ -1208,7 +1214,7 @@ class Amplifier(Gtk.Application):
         updates.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
         if self.local.issue:
             updates.append(Gtk.Label(label=self.local.issue, wrap=True, xalign=0))
-        updates.append(Gtk.Label(label="Ubuntu manages the desktop app and WebKit. Their update status is not checked here. Amplifier manages its installed service and tools.", wrap=True, xalign=0))
+        updates.append(Gtk.Label(label="Use Ubuntu Software Updater to update this desktop app. Amplifier updates its service and tools here.", wrap=True, xalign=0))
         if self.setup_message:
             updates.append(Gtk.Label(label=self.setup_message, wrap=True, xalign=0))
         if self.maintenance_message:
