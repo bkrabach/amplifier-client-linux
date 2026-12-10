@@ -181,6 +181,7 @@ class NativeWorkspaceTest(unittest.TestCase):
               background:'#102030',settings:settingsVisible?{group:settingsGroup}:null});
           };
           addEventListener('amplifier-window-changed',settingsLayout);
+          addEventListener('resize',settingsLayout);
           launchQueue.setConsumer(({targetURL})=>{
             const url=new URL(targetURL);launches.push(targetURL);
             if(url.searchParams.has('settings')){
