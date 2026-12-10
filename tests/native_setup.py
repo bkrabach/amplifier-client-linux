@@ -365,6 +365,40 @@ class NativeSetupTest(unittest.TestCase):
                 read.assert_called_once_with("status")
                 self.assertFalse(self.app.maintenance_needs_status)
 
+    def test_delayed_update_stays_busy_and_blocks_reentry_until_result(self):
+        self.app.settings("updates")
+        entered, release = threading.Event(), threading.Event()
+        result = {"ok": True, "completed": True, "status": "completed", "message": "Update completed."}
+
+        def update(action):
+            self.assertEqual(action, "update")
+            entered.set()
+            if not release.wait(10):
+                raise AssertionError("The test did not release its update")
+            return result
+
+        with patch.object(self.local, "maintenance", side_effect=update) as command, \
+                patch.object(self.app, "error") as error, patch.object(self.app, "quit") as quit_app:
+            try:
+                self.app.run_maintenance("update")
+                spin(entered.is_set)
+                self.assertTrue(self.app.local_busy)
+                self.assertEqual(self.app.maintenance_message, "Waiting for Amplifier’s result…")
+                self.app.run_maintenance("update")
+                self.app.run_maintenance("status")
+                self.app.open_local()
+                self.app.request_quit()
+                command.assert_called_once_with("update")
+                error.assert_called_once()
+                quit_app.assert_not_called()
+                self.assertTrue(self.app.local_busy)
+            finally:
+                release.set()
+            spin(lambda: not self.app.local_busy)
+        self.assertEqual(self.app.maintenance_result, result)
+        self.assertEqual(self.app.maintenance_message, "Update completed.")
+        self.assertFalse(self.app.maintenance_needs_status)
+
     def test_settings_same_status_title_still_refreshes_changed_component_evidence(self):
         self.app.settings("updates")
         for version in ("one", "two"):

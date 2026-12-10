@@ -44,7 +44,7 @@ class LocalServiceTest(unittest.TestCase):
     def test_start_reuses_confirmed_running_service(self):
         with patch.object(self.service, "_command", return_value=self.state()) as command:
             self.assertTrue(self.service.start()["ok"])
-        command.assert_called_once_with(["--consumer-setup-observe"])
+        command.assert_called_once_with(["--consumer-setup-observe"], read_only=True)
 
     def test_start_stopped_service_through_canonical_owner_then_observe(self):
         with patch.object(self.service, "_command", side_effect=[self.state(False), {}, self.state()]) as command:
@@ -113,18 +113,57 @@ class LocalServiceTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.service.observe()
 
-    def test_command_timeout_does_not_kill_or_repeat_effect(self):
+    def test_issued_effects_wait_for_completion_without_outer_timeout(self):
+        for action in ("start", "stop", "restart", "check", "update"):
+            process = Mock(returncode=0)
+            process.communicate.return_value = (b'{"ok":true}', b'')
+            before = self.state(action != "start")
+            after = self.state(action != "stop")
+            with self.subTest(action=action), patch.object(self.service, "_observe", side_effect=[before, after]), \
+                    patch("subprocess.Popen", return_value=process) as spawn:
+                if action in {"check", "update"}:
+                    self.assertTrue(self.service.maintenance(action)["ok"])
+                else:
+                    self.assertEqual(getattr(self.service, action)(), after)
+                spawn.assert_called_once()
+                process.communicate.assert_called_once_with()
+                process.kill.assert_not_called()
+                process.terminate.assert_not_called()
+                self.assertIsNone(self.service._pending)
+
+    def test_read_timeout_retains_child_and_blocks_effect_until_read_settles(self):
         process = Mock()
         process.communicate.side_effect = subprocess.TimeoutExpired("fixture", 120)
         process.poll.return_value = None
         with patch("subprocess.Popen", return_value=process) as spawn:
             with self.assertRaisesRegex(ValueError, "not finished"):
-                self.service._command(["service", "stop"], structured=False)
+                self.service.observe()
             with self.assertRaisesRegex(ValueError, "still running"):
-                self.service._command(["service", "stop"], structured=False)
+                self.service.stop()
         spawn.assert_called_once()
+        process.communicate.assert_called_once_with(timeout=120)
         process.kill.assert_not_called()
         process.terminate.assert_not_called()
+        process.poll.return_value = 0
+        process.communicate.side_effect = None
+        process.communicate.return_value = (b'{}', b'')
+        completed = Mock(returncode=0)
+        completed.communicate.return_value = (json.dumps(self.state(False)).encode(), b'')
+        with patch("subprocess.Popen", return_value=completed) as spawn:
+            self.assertFalse(self.service.stop()["ok"])
+        # The old read was drained; the confirmed stopped state needs no Stop.
+        self.assertEqual(spawn.call_count, 2)
+        self.assertTrue(all(call.args[0] == [str(self.launcher), "--consumer-setup-observe"]
+                            for call in spawn.call_args_list))
+        self.assertIsNone(self.service._pending)
+
+    def test_explicit_status_read_keeps_its_timeout(self):
+        process = Mock(returncode=0)
+        process.communicate.return_value = (b'{"ok":true}', b'')
+        with patch.object(self.service, "_observe", return_value=self.state()), \
+                patch("subprocess.Popen", return_value=process):
+            self.assertTrue(self.service.maintenance("status")["ok"])
+        process.communicate.assert_called_once_with(timeout=120)
 
     def test_launcher_not_writable_by_other_users(self):
         self.service.launcher.chmod(0o777)
@@ -218,7 +257,7 @@ class LocalServiceTest(unittest.TestCase):
                         patch.object(self.service, "_command", return_value=self.state(**changes)) as run:
                     with self.assertRaisesRegex(ValueError, "installation changed"):
                         command()
-                    run.assert_called_once_with(["--consumer-setup-observe"])
+                    run.assert_called_once_with(["--consumer-setup-observe"], read_only=True)
 
 
 if __name__ == "__main__":

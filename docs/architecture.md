@@ -46,9 +46,12 @@ A changed binding stops lifecycle effects and keeps the old sign-in and windows.
 The native registry never accepts a remote server's filesystem path as authority.
 
 The current observation has no active-work count. Stop, Restart and managed Quit
-therefore always ask about possible interruption. A command timeout retains the
-original child and blocks another command while it runs. The adapter observes
-the outcome afterward; it does not kill the command or retry an uncertain effect.
+therefore always ask about possible interruption. Issued Start, Stop, Restart,
+update checks and updates wait for the installed owner's result, keeping native
+controls busy; there is no outer effect timeout. Read-only observation and status
+commands keep their 120-second limit. A timed-out read retains its original child
+and blocks another command until it can be drained. The adapter observes the
+outcome afterward; it does not kill a command or retry an uncertain effect.
 The UI retains management responsibility even when an attempted Start is uncertain.
 
 Config lives in `$XDG_CONFIG_HOME/amplifier-desktop` and website data in

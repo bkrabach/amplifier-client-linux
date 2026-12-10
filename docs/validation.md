@@ -122,3 +122,11 @@ installed Setup owner with `--native-client`, rather than the service CLI's
 browser-mode repair path. The affected local-service cases and five native
 Settings cases pass after that correction; both healthy and damaged commands use
 the same Setup owner and preserve saved identity and stopped preference.
+
+The local-command follow-up passes 23 affected unit cases and one actual GTK
+delayed-update case. Issued Start, Stop, Restart, update checks and updates await
+the installed owner's result with no outer effect timer. The delayed native
+callback keeps controls busy and refuses another action or Quit until completion.
+Passive observation and explicit status retain their 120-second bounds; a slow
+read is retained and drained before another command. Setup already has no outer
+timer and is unchanged. No installed service or guest was exercised by this check.

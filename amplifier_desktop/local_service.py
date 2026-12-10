@@ -106,7 +106,7 @@ class LocalService:
                 raise ValueError("The installed Amplifier command changed. Use the installer to repair it.")
         return launcher
 
-    def _command(self, args: list[str], *, structured: bool = True, result_codes=(0,)):
+    def _command(self, args: list[str], *, structured: bool = True, result_codes=(0,), read_only=False):
         launcher = self._launcher(self._record())
         if self._pending is not None:
             if self._pending.poll() is None:
@@ -117,11 +117,13 @@ class LocalService:
         process = subprocess.Popen([str(launcher), *args], stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
         try:
-            stdout, _ = process.communicate(timeout=120)
+            # The installed owner bounds its own phases. Keep an issued effect
+            # busy until it returns, rather than detaching a still-running child.
+            stdout, _ = process.communicate(timeout=120) if read_only else process.communicate()
         except subprocess.TimeoutExpired as exc:
-            # Do not kill a lifecycle command and pretend its effect was cancelled.
+            # Retain a slow read and drain it before another command can run.
             self._pending = process
-            raise ValueError("The service command has not finished. Its outcome is not confirmed.") from exc
+            raise ValueError("The service status read has not finished. Its outcome is not confirmed.") from exc
         if process.returncode not in result_codes or len(stdout) > 1024 * 1024:
             raise ValueError("Amplifier could not confirm the service command. Open the installer to repair it.")
         if not structured:
@@ -132,7 +134,7 @@ class LocalService:
             raise ValueError("The installed service returned an unrecognized result.") from exc
 
     def _observe(self):
-        value = self._command(["--consumer-setup-observe"])
+        value = self._command(["--consumer-setup-observe"], read_only=True)
         if (not isinstance(value, dict) or value.get("schemaVersion") != 1
                 or Path(value.get("root", "")) != self.root
                 or Path(value.get("launcher", "")) != self.launcher
@@ -210,7 +212,7 @@ class LocalService:
                 raise ValueError("This app does not own the local service registration.")
             if action in {"check", "update"} and before["ok"] is not True:
                 raise ValueError("Start Amplifier before checking or installing updates. Repair remains available.")
-            result = self._command(commands[action], result_codes=(0, 1))
+            result = self._command(commands[action], result_codes=(0, 1), read_only=action == "status")
             if not isinstance(result, dict) or type(result.get("ok")) is not bool:
                 raise ValueError("Amplifier could not confirm the request. Refresh status before trying again.")
             return result
