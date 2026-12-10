@@ -1214,7 +1214,7 @@ class Amplifier(Gtk.Application):
         updates.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
         if self.local.issue:
             updates.append(Gtk.Label(label=self.local.issue, wrap=True, xalign=0))
-        updates.append(Gtk.Label(label="Use Ubuntu Software Updater to update this desktop app. Amplifier updates its service and tools here.", wrap=True, xalign=0))
+        updates.append(Gtk.Label(label="Open the latest Amplifier installer to update this desktop app. Amplifier updates its service and tools here.", wrap=True, xalign=0))
         if self.setup_message:
             updates.append(Gtk.Label(label=self.setup_message, wrap=True, xalign=0))
         if self.maintenance_message:
