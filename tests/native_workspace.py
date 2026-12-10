@@ -375,11 +375,20 @@ class NativeWorkspaceTest(unittest.TestCase):
         js(first.view, "amplifierWindow.postMessage({version:2,type:'computers',revision:0,anchor:{x:0,y:0,width:20,height:20}});true")
         self.assertIsNone(first.header.popover)
         self.assertEqual(first.header.state['revision'], revision)
-        # Invalid current geometry returns both owners to the native fallback.
-        js(first.view, "amplifierWindow.postMessage({version:2,type:'layout',revision:amplifierWindow.getState().revision});true")
+        # Invalid current geometry returns to fallback. Stop the fixture's
+        # valid responder so a later real resize cannot immediately repair it.
+        js(first.view, "removeEventListener('amplifier-window-changed',layout);"
+           "window.invalidated=false;addEventListener('amplifier-window-changed',()=>{"
+           "if(amplifierWindow.getState()===null)invalidated=true;});"
+           "amplifierWindow.postMessage({version:2,type:'layout',revision:amplifierWindow.getState().revision});true")
         spin(lambda: not first.header.integrated)
-        spin(lambda: js(first.view, 'amplifierWindow.getState()') is None)
+        spin(lambda: js(first.view, 'invalidated'))
         self.assertTrue(first.header.fallback.get_visible())
+        self.assertFalse(first.header.regions)
+        spin(lambda: js(first.view, 'amplifierWindow.getState()') is not None)
+        js(first.view, "addEventListener('amplifier-window-changed',layout);layout();true")
+        spin(lambda: first.header.integrated)
+        self.assertEqual(js(first.view, "draft.value"), "keep first draft")
 
     def test_external_navigation_stays_outside_this_computer(self):
         window = self.window()
