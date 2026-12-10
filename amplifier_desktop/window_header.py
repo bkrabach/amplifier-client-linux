@@ -8,18 +8,23 @@ from gi.repository import Gdk, Gio, GLib, Gtk, WebKit
 from . import window_presentation as wire
 
 
+class HeaderLayout(Gtk.OverlayLayout):
+    def do_allocate(self, widget, width, height, baseline):
+        Gtk.OverlayLayout.do_allocate(self, widget, width, height, baseline)
+        if widget.size != (width, height):
+            widget.size = (width, height)
+            if widget.changed:
+                widget.changed()
+
+
 class HeaderOverlay(Gtk.Overlay):
     def __init__(self):
         super().__init__()
         self.changed = None
         self.size = None
-
-    def do_size_allocate(self, width, height, baseline):
-        Gtk.Overlay.do_size_allocate(self, width, height, baseline)
-        if self.size != (width, height):
-            self.size = (width, height)
-            if self.changed:
-                self.changed()
+        # GTK4 allocates Overlay through its layout manager, not the widget's
+        # size_allocate virtual method. Observe the actual child allocation.
+        self.set_layout_manager(HeaderLayout())
 
 
 class WindowHeader:

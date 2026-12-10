@@ -15,6 +15,7 @@ from amplifier_desktop.setup import Setup
 from amplifier_desktop.startup import Startup
 from amplifier_desktop.tray import ITEM, MENU
 from amplifier_desktop.ui import Amplifier, Gio, GLib, SETTINGS_GROUPS
+from amplifier_desktop.window_header import HeaderOverlay, Gtk
 from native_workspace import Handler, spin
 
 
@@ -265,6 +266,28 @@ class NativeSetupTest(unittest.TestCase):
             setup.assert_not_called()
         self.assertTrue(self.app.tray.rows[3][1])
         self.assertFalse(any(self.app.tray.rows[i][1] for i in (4, 5, 6)))
+
+    def test_settings_panel_resize_reports_actual_retained_view_allocation(self):
+        window = Gtk.ApplicationWindow(application=self.app, default_width=800, default_height=400)
+        row = Gtk.Box()
+        overlay = HeaderOverlay()
+        overlay.set_hexpand(True)
+        overlay.set_child(Gtk.Label(label="Retained workspace"))
+        allocations = []
+        overlay.changed = lambda: allocations.append(overlay.size)
+        row.append(overlay)
+        settings = Gtk.Label(label="Native Settings", visible=False)
+        settings.set_size_request(240, -1)
+        row.append(settings)
+        window.set_child(row)
+        window.present()
+        spin(lambda: bool(allocations))
+        before = overlay.get_width()
+        settings.set_visible(True)
+        spin(lambda: overlay.get_width() < before and allocations[-1][0] == overlay.get_width())
+        self.assertEqual(overlay.size, (overlay.get_width(), overlay.get_height()))
+        settings.set_visible(False)
+        spin(lambda: overlay.get_width() == before and allocations[-1][0] == before)
 
     def test_settings_damaged_local_command_offers_explicit_installer_repair(self):
         self.app.local = LocalService(self.installed)
