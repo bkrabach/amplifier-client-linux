@@ -129,9 +129,45 @@ it does not contain those operating-system packages. Offline use needs a
 qualified Ubuntu dependency baseline or separately supplied OS packages. Managed
 devices use their normal Ubuntu package policy, not a PyPI fallback.
 
-Fresh HTTPS still requires Ubuntu's normal trust setup. The workspace exposes the
-canonical local public-certificate guide after an engine TLS refusal; it never
-accepts an untrusted certificate. **Try again** reloads only that workspace,
+Fresh HTTPS uses Ubuntu's normal trust setup. After an engine TLS refusal the
+local workspace offers **Allow secure connection**. `certificate_setup` reads
+only public certificates as the ordinary user and asks the verified installed
+launcher for its existing `local-browser-trust` proof. The host owner checks its
+exact installation, constrained CA/server identity and authenticated ready service;
+no control token or private key enters the desktop client. A refused proof cannot
+request administrator approval. The same material is observed again after
+approval; a changed or unavailable installation keeps the exact successful OS
+trust result but cannot be described as a ready connection. It triggers no
+second approval or automatic removal.
+
+The package supplies one root-owned `amplifier-certificate-setup` helper, run
+with isolated system Python by `pkexec`. Its exact-path polkit action requires
+administrator authentication in an active local session; inactive sessions are
+not authorized and approval is not retained. The desktop supplies its normal
+authentication agent. Amplifier never reads the administrator's password, adds
+an authorization rule, starts a hidden terminal agent, or runs user-owned code
+as root. The helper accepts bounded public material only. It independently checks
+the exact CA self-signature, critical local-name constraints, chain and validity,
+and serverAuth-only leaf. Existing constrained CAs have no EKU; Ubuntu's import
+is ordinary CA trust, not an SSL-purpose-only trust API. A present CA EKU must
+contain only serverAuth. Existing certificate identities are not replaced.
+
+The helper adds or removes only the exact SHA-256-derived file under Ubuntu's
+existing `/usr/local/share/ca-certificates`, preserves conflicting or foreign
+files, and invokes `/usr/sbin/update-ca-certificates`. It verifies the requested
+trust result using the resulting system bundle. No second trust database, daemon
+or trust ledger is created. A failed update is not success; the same exact file
+supports explicit reconciliation. Removal may retire an expired exact anchor,
+and never searches certificates by display name. Debian installation/removal
+does not change certificate trust; the removal operation also requires explicit
+administrator approval.
+
+Cancelled or unavailable approval leaves a readable in-app version of the
+canonical guide, without requiring an external browser. After approval, the
+person quits and reopens Amplifier so WebKit reloads the system trust store;
+store approval alone never claims a successful workspace connection. Actual
+ordinary-user consent, a working native connection and foreign-hostname refusal
+remain installed-desktop qualification. **Try again** reloads only that workspace,
 without another setup or service effect. WebKit6 has no per-session CA database
 setter; its certificate-allowance API suppresses later errors for that host and
 certificate. It is not used as a substitute for ordinary handshake validation.

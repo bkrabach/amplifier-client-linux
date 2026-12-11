@@ -28,6 +28,9 @@ repo; [implementation status](docs/validation.md) does not redefine them.
    pretend to configure another owner.
 6. Keep normal TLS and sign-in. Native file/clipboard permissions apply to the
    requesting window. Offer the default browser for unsupported engine features.
+   Finish a local installation's certificate setup through Ubuntu's ordinary
+   administrator approval. Keep its instructions usable inside Amplifier when
+   no browser or approval agent is available; do not call that unfinished entry ready.
 7. APT owns the desktop package and system engine. The service's updater owns
    service files. Neither replaces the other's files. Headless and WSL service
    installations require no Linux desktop shell.

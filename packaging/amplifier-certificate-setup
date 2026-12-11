@@ -1,0 +1,8 @@
+#!/usr/bin/python3 -I
+"""Run only the certificate helper installed and owned by the distribution."""
+import sys
+
+sys.path.insert(0, "/usr/lib/amplifier-desktop")
+from amplifier_desktop.certificate_helper import main
+
+raise SystemExit(main())

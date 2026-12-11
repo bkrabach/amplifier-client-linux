@@ -70,6 +70,68 @@ class NativeSetupTest(unittest.TestCase):
         self.server.server_close()
         self.temp.cleanup()
 
+    @staticmethod
+    def certificate_controls(window):
+        def walk(widget):
+            yield widget
+            child = widget.get_first_child()
+            while child:
+                yield from walk(child)
+                child = child.get_next_sibling()
+        items = list(walk(window.get_child()))
+        button = next(item for item in items if isinstance(item, Gtk.Button)
+                      and item.get_label() == "Allow secure connection")
+        expander = next(item for item in items if isinstance(item, Gtk.Expander))
+        return button, expander
+
+    def test_certificate_cancel_keeps_readable_guide_without_browser_or_service_effect(self):
+        with patch("amplifier_desktop.certificate_setup.instructions", return_value="Existing exact certificate guide"), \
+                patch("amplifier_desktop.certificate_setup.approve", return_value={"ok": False, "status": "cancelled", "message": "Cancelled"}) as approval, \
+                patch.object(self.app, "_external") as browser, patch.object(self.local, "start") as start:
+            self.app.open_certificate_setup()
+            window = self.app.certificate_window
+            button, _ = self.certificate_controls(window)
+            button.emit("clicked")
+            spin(lambda: not self.app.certificate_busy)
+            self.assertTrue(button.get_sensitive())
+            self.assertFalse(self.app.local_ready)
+            approval.assert_called_once_with(self.local)
+            browser.assert_not_called()
+            start.assert_not_called()
+            window.close()
+            self.assertIsNone(self.app.certificate_window)
+
+    def test_certificate_unavailable_approval_shows_in_app_manual_instructions(self):
+        with patch("amplifier_desktop.certificate_setup.instructions", return_value="Existing exact certificate guide"), \
+                patch("amplifier_desktop.certificate_setup.approve", return_value={"ok": False, "status": "approval-unavailable", "message": "Ask an administrator"}):
+            self.app.open_certificate_setup()
+            button, expander = self.certificate_controls(self.app.certificate_window)
+            button.emit("clicked")
+            spin(lambda: not self.app.certificate_busy)
+            self.assertTrue(expander.get_expanded())
+            self.assertFalse(self.app.local_ready)
+            self.app.certificate_window.close()
+
+    def test_certificate_approval_is_not_native_ready_and_pending_action_is_not_replayed(self):
+        with patch("amplifier_desktop.certificate_setup.instructions", return_value="Existing exact certificate guide"), \
+                patch.object(self.app, "background") as background:
+            self.app.open_certificate_setup()
+            window = self.app.certificate_window
+            button, _ = self.certificate_controls(window)
+            button.emit("clicked")
+            button.emit("clicked")
+            self.app.open_certificate_setup()
+            self.assertIs(self.app.certificate_window, window)
+            self.assertTrue(self.app.certificate_busy)
+            background.assert_called_once()
+            window.close()
+            self.assertIs(self.app.certificate_window, window)
+            done = background.call_args.args[1]
+            done({"ok": True, "status": "installed", "message": "Reopen Amplifier to finish sign-in"}, None)
+            self.assertFalse(self.app.local_ready)
+            self.assertFalse(button.get_sensitive())
+            window.close()
+
     def test_first_run_calls_real_bootstrap_observes_registers_and_opens_workspace(self):
         self.app.activate()
         self.assertTrue(self.app.workspaces[-1].get_visible())

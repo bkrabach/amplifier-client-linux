@@ -17,6 +17,7 @@ from .local_service import LocalService
 from .setup import Setup
 from .startup import Startup
 from .tray import Tray
+from . import certificate_setup
 from .window_header import HeaderOverlay, WindowHeader
 from . import window_presentation as wire
 
@@ -613,6 +614,8 @@ class Amplifier(Gtk.Application):
         self.local_busy = False
         self._local_observation = None
         self.setup_busy = False
+        self.certificate_busy = False
+        self.certificate_window = None
         self.local_status = "Connect a computer"
         self._presented_status = None
         self.setup_message = ""
@@ -880,7 +883,7 @@ class Amplifier(Gtk.Application):
         threading.Thread(target=run, daemon=True).start()
 
     def open_local(self, *, new=False, url=None, present=True, on_ready=None):
-        if self.local_busy or self.setup_busy:
+        if self.local_busy or self.setup_busy or self.certificate_busy:
             return
         if not self.local.available():
             if self.local.issue:
@@ -945,7 +948,7 @@ class Amplifier(Gtk.Application):
         return existing
 
     def install_local(self, *, make_private=False, repair=False):
-        if self.local_busy or self.setup_busy:
+        if self.local_busy or self.setup_busy or self.certificate_busy:
             return
         if not self.setup.available():
             self.computers()
@@ -1021,23 +1024,72 @@ class Amplifier(Gtk.Application):
         self.background(work, done)
 
     def open_certificate_setup(self):
-        # A fixed public guide from the local setup owner, never a remote path
-        # or executable. WebKit retains ordinary certificate verification.
+        if self.certificate_window is not None:
+            self.certificate_window.present()
+            return
+        # Keep the guidance available in-app even without an external browser.
+        # Only the installed local owner can supply material for OS approval.
+        local = self.local
         try:
-            import stat
-            guide = self.local.root / "browser-setup/index.html"
-            for path in (self.local.root, guide.parent, guide):
-                info = path.lstat()
-                if info.st_uid != os.getuid() or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
-                    raise ValueError("The local certificate guide changed. Open the Amplifier installer.")
-            if not guide.is_file():
-                raise ValueError("Open the Amplifier installer to complete certificate setup.")
-            self._external(guide.as_uri())
-        except (ValueError, OSError, GLib.Error) as error:
-            self.error(error)
+            guide = certificate_setup.instructions(local)
+        except (ValueError, OSError):
+            guide = "Open the Amplifier installer to restore this installation's certificate instructions."
+        window = Gtk.Window(application=self, title="Amplifier secure connection", modal=True,
+                            transient_for=self.get_active_window(), default_width=560, default_height=260)
+        self.certificate_window = window
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                      margin_start=20, margin_end=20, margin_top=20, margin_bottom=20)
+        message = Gtk.Label(label="Allow this local Amplifier installation to connect securely. Ubuntu will ask an administrator to approve its certificate.",
+                            wrap=True, xalign=0)
+        box.append(message)
+        instructions = Gtk.Expander(label="Manual instructions")
+        text = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        text.get_buffer().set_text(guide)
+        scroll = Gtk.ScrolledWindow(min_content_height=220, vexpand=True)
+        scroll.set_child(text)
+        instructions.set_child(scroll)
+        box.append(instructions)
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        close = Gtk.Button(label="Close")
+        approve = Gtk.Button(label="Allow secure connection")
+        approve.add_css_class("suggested-action")
+        buttons.append(close)
+        buttons.append(approve)
+        box.append(buttons)
+        window.set_child(box)
+        def closing(*_):
+            if self.certificate_busy:
+                return True
+            self.certificate_window = None
+            return False
+        window.connect("close-request", closing)
+        close.connect("clicked", lambda *_: window.close())
+        def allow(*_):
+            if self.certificate_busy:
+                return
+            self.certificate_busy = True
+            approve.set_sensitive(False)
+            close.set_sensitive(False)
+            message.set_text("Waiting for Ubuntu's administrator approval…")
+            def done(result, error):
+                self.certificate_busy = False
+                close.set_sensitive(True)
+                if error:
+                    message.set_text("Certificate setup is unavailable. Ask an administrator to use the instructions below, or repair the Amplifier app installation.")
+                    instructions.set_expanded(True)
+                    approve.set_sensitive(True)
+                    return
+                message.set_text(result["message"])
+                # Store approval is not proof that this WebKit process has
+                # reloaded system trust. Keep normal TLS and sign-in intact.
+                approve.set_sensitive(result.get("ok") is not True)
+                instructions.set_expanded(result.get("status") not in {"installed", "cancelled"})
+            self.background(lambda: certificate_setup.approve(local), done)
+        approve.connect("clicked", allow)
+        window.present()
 
     def confirm_service(self, command, *, quitting=False):
-        if self.local_busy or self.setup_busy:
+        if self.local_busy or self.setup_busy or self.certificate_busy:
             self.error("Setup or a service command is still running. Let it finish before continuing.")
             return
         if not self.local_managed:
@@ -1090,13 +1142,13 @@ class Amplifier(Gtk.Application):
         return window
 
     def run_maintenance(self, action):
-        if self.local_busy or self.setup_busy or (action != "status" and self.maintenance_needs_status):
+        if self.local_busy or self.setup_busy or self.certificate_busy or (action != "status" and self.maintenance_needs_status):
             return
         if action == "repair":
             self.repair_with_installer()
             return
         def run():
-            if self.local_busy or self.setup_busy or (action != "status" and self.maintenance_needs_status):
+            if self.local_busy or self.setup_busy or self.certificate_busy or (action != "status" and self.maintenance_needs_status):
                 return
             self.local_busy = True
             if action != "status":
