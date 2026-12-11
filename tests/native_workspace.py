@@ -4,6 +4,7 @@ Run with: dbus-run-session -- xvfb-run -a /usr/bin/python3 -m unittest discover 
   -s tests -p native_workspace.py -v
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import json
 from pathlib import Path
 import ssl
@@ -787,6 +788,66 @@ class NativeWorkspaceTest(unittest.TestCase):
                                        capture_output=True, text=True, timeout=30)
             self.assertEqual(completed.returncode, 0, completed.stderr[-2000:])
             self.assertEqual(json.loads(completed.stdout), {"cookie": "persistent=owned-fixture"})
+
+    def test_nonempty_update_windows_persist_across_two_actual_viewer_processes(self):
+        from amplifier_desktop import connections, local_service, maintenance, ui
+
+        root = Path(ui.__file__).resolve().parents[1]
+        inputs = {"root": str(root), "files": {module.__name__: {
+            "path": str(Path(module.__file__).resolve()),
+            "sha256": hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()}
+            for module in (connections, local_service, maintenance, ui)}}
+        for value in inputs["files"].values():
+            self.assertEqual(Path(value["path"]).parent, root / "amplifier_desktop")
+        if root == Path("/usr/lib/amplifier-desktop"):
+            identity_path = root / "identity.json"
+            identity = json.loads(identity_path.read_text())
+            self.assertEqual(identity["product"], "amplifier-client-linux")
+            inventory = {row["path"]: row["sha256"] for row in identity["files"]}
+            for value in inputs["files"].values():
+                self.assertEqual(inventory[value["path"]], value["sha256"])
+            inputs["installedIdentity"] = {"source": identity["source"],
+                "sha256": hashlib.sha256(identity_path.read_bytes()).hexdigest()}
+
+        folder = self.root / "restart-process"
+        helper = Path(__file__).with_name("native_cookie_process.py")
+        results = []
+        for mode in ("restart-seed", "restart-restore"):
+            # run waits for real process termination before starting the next
+            # viewer; only the existing fixture config/browser storage survives.
+            completed = subprocess.run(["/usr/bin/python3", str(helper), str(folder), self.address,
+                                        mode, json.dumps(inputs)], capture_output=True, text=True, timeout=40)
+            self.assertEqual(completed.returncode, 0, completed.stderr[-4000:])
+            results.append(json.loads(completed.stdout))
+        first, second = results
+        print("NATIVE_NONEMPTY_RESTORE_OBSERVATION " + json.dumps({"seed": first, "restore": second}), flush=True)
+        self.assertNotEqual(first["pid"], second["pid"])
+        self.assertEqual(first["product"], inputs)
+        self.assertEqual(second["product"], inputs)
+        self.assertEqual(first["serviceEffects"], [])
+        self.assertEqual(second["serviceEffects"], [])
+        saved = first["checkpoint"]
+        self.assertEqual(len(saved["windows"]), 2)
+        views = [p["viewId"] for row in saved["windows"] for p in row["pages"]]
+        self.assertEqual(len(set(views)), 2)
+        self.assertEqual(first["prepared"], [[saved["operation"]], [saved["operation"]]])
+        before = {row["pages"][0]["viewId"]: row for row in first["before"]}
+        self.assertEqual({row["settings"] for row in saved["windows"]}, {None, "appearance"})
+        for row in saved["windows"]:
+            original = before[row["pages"][0]["viewId"]]
+            for page in original["pages"]:
+                self.assertEqual(page.pop("cookie"), "session=owned-fixture")
+            self.assertEqual(row, original)
+        for row in second["restored"]:
+            for page in row["pages"]:
+                self.assertEqual(page.pop("cookie"), "session=owned-fixture")
+        self.assertEqual(second["restored"], saved["windows"])
+        self.assertEqual(first["geometry"], second["geometry"])
+        self.assertEqual(first["geometry"][0]["default"], [1100, 780])
+        self.assertTrue(second["checkpointConsumed"])
+        print("NATIVE_NONEMPTY_RESTORE " + json.dumps({"product": inputs,
+            "pids": [first["pid"], second["pid"]], "windows": 2, "views": views,
+            "packageEffects": False, "bundledWebDraftAcceptance": False}), flush=True)
 
     def test_unknown_permission_refused_and_browser_escape_keeps_destination(self):
         window = self.window()
