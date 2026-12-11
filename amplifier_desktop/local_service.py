@@ -108,11 +108,7 @@ class LocalService:
 
     def _command(self, args: list[str], *, structured: bool = True, result_codes=(0,), read_only=False):
         launcher = self._launcher(self._record())
-        if self._pending is not None:
-            if self._pending.poll() is None:
-                raise ValueError("The previous service command is still running. Check again shortly.")
-            self._pending.communicate()
-            self._pending = None
+        self._settle_pending()
         # Inherit the installation's ordinary environment. No token is read here.
         process = subprocess.Popen([str(launcher), *args], stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
@@ -132,6 +128,15 @@ class LocalService:
             return json.loads(stdout.splitlines()[-1])
         except (ValueError, IndexError) as exc:
             raise ValueError("The installed service returned an unrecognized result.") from exc
+
+    def _settle_pending(self):
+        if self._pending is not None:
+            if self._pending.poll() is None:
+                raise ValueError("The previous service command is still running. Check again shortly.")
+            if self._pending.stdin is not None and self._pending.stdin.closed:
+                self._pending.stdin = None  # EOF already sent; communicate must not flush it again.
+            self._pending.communicate()
+            self._pending = None
 
     def _observe(self):
         value = self._command(["--consumer-setup-observe"], read_only=True)
@@ -156,6 +161,16 @@ class LocalService:
     def observe(self):
         with self._lock:
             return self._observe()
+
+    def observe_maintenance(self):
+        """One serialized owner observation for the passive health/status pair."""
+        with self._lock:
+            value = self._observe()
+            try:
+                status = self._maintenance_result(["service", "status", "--json"], read_only=True) if value["ok"] else None
+            except (OSError, ValueError):
+                status = None  # A maintenance read cannot erase independently observed health.
+            return value, status
 
     def start(self):
         with self._lock:
@@ -199,20 +214,41 @@ class LocalService:
                 raise ValueError("Amplifier has not confirmed that the service restarted.")
             return after
 
-    def maintenance(self, action):
+    def maintenance(self, action, *, request_id=None):
         """Present existing CLI outcomes; this adapter owns no update policy."""
         commands = {"status": ["service", "status", "--json"],
                     "check": ["update", "--check", "--json"],
                     "update": ["update", "--json"]}
         if action not in commands:
             raise ValueError("Choose an existing Amplifier maintenance action.")
+        if request_id is not None:
+            from .maintenance import _id
+            if action != "update" or not _id(request_id):
+                raise ValueError("Use the original Update request identity.")
+            commands[action] += ["--request-id", request_id]
         with self._lock:
             before = self._observe()
             if before["service"].get("registered") is not True:
                 raise ValueError("This app does not own the local service registration.")
             if action in {"check", "update"} and before["ok"] is not True:
                 raise ValueError("Start Amplifier before checking or installing updates. Repair remains available.")
-            result = self._command(commands[action], result_codes=(0, 1), read_only=action == "status")
-            if not isinstance(result, dict) or type(result.get("ok")) is not bool:
-                raise ValueError("Amplifier could not confirm the request. Refresh status before trying again.")
-            return result
+            return self._maintenance_result(commands[action], read_only=action == "status")
+
+    def _maintenance_result(self, command, *, read_only):
+        result = self._command(command, result_codes=(0, 1), read_only=read_only)
+        if not isinstance(result, dict) or type(result.get("ok")) is not bool:
+            raise ValueError("Amplifier could not confirm the request. Refresh status before trying again.")
+        return result
+
+    def finish_update(self, request):
+        """Ask the same installed owner to finish its original desktop request."""
+        from .maintenance import Finish, process_birth
+        with self._lock:
+            launcher = self._launcher(self._record())
+            self._settle_pending()
+            process = subprocess.Popen([str(launcher), "update", "--finish-native", request.operation,
+                "--parent-pid", str(os.getpid()), "--parent-created", process_birth()],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                start_new_session=True, bufsize=0)
+            self._pending = process
+        return Finish(process, request).ready()

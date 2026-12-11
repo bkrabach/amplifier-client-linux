@@ -43,8 +43,10 @@ def validate(message, state, width, height):
     if not isinstance(message, dict) or not isinstance(state, dict):
         return False
     version = state.get("version")
-    if (type(version) is not int or version not in (1, 2)
+    if (type(version) is not int or version not in (1, 2, 3)
             or type(message.get("version")) is not int or message["version"] != version):
+        return False
+    if version == 3 and type(state.get("localMaintenance")) is not bool:
         return False
     if (type(message.get("revision")) is not int
             or not 0 <= message["revision"] <= MAX_REVISION
@@ -55,11 +57,11 @@ def validate(message, state, width, height):
         return (set(message) == {"version", "type", "revision", "anchor"}
                 and rectangle(message["anchor"], width, height))
     keys = {"version", "type", "revision", "viewport", "dragRegions", "background"}
-    if version == 2:
+    if version >= 2:
         keys.add("settings")
     if message.get("type") != "layout" or set(message) != keys:
         return False
-    if version == 2 and not settings_presentation(message["settings"]):
+    if version >= 2 and not settings_presentation(message["settings"]):
         return False
     size = viewport(message["viewport"])
     if size is None or any(abs(actual - expected) > 2 for actual, expected in zip(size, (width, height))):
@@ -104,7 +106,7 @@ def scripts(origin):
         dispatchEvent(new Event('amplifier-window-changed'));
       });
       Object.defineProperty(window, 'amplifierWindow', {value: Object.freeze({
-        version: 2, getState: () => state,
+        version: 3, getState: () => state,
         postMessage: message => {
           let text; try { text = JSON.stringify(message); } catch { return; }
           if (text && text.length <= 16384)

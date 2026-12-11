@@ -165,6 +165,37 @@ class LocalServiceTest(unittest.TestCase):
             self.assertTrue(self.service.maintenance("status")["ok"])
         process.communicate.assert_called_once_with(timeout=120)
 
+    def test_passive_health_and_maintenance_share_one_locked_observation(self):
+        healthy, status = self.state(), {"ok": True, "maintenance": {"updates": {}}}
+        def command(args, **kwargs):
+            self.assertTrue(self.service._lock.locked())
+            self.assertTrue(kwargs["read_only"])
+            return healthy if args == ["--consumer-setup-observe"] else status
+        with patch.object(self.service, "_command", side_effect=command) as run:
+            self.assertEqual(self.service.observe_maintenance(), (healthy, status))
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [["--consumer-setup-observe"], ["service", "status", "--json"]])
+
+    def test_passive_status_failure_keeps_health_and_stopped_health_needs_no_status(self):
+        healthy = self.state()
+        for failure in (ValueError("unknown"), OSError("unavailable"), {"ok": "true"}):
+            with self.subTest(failure=failure), \
+                    patch.object(self.service, "_command", side_effect=[healthy, failure]) as run:
+                self.assertEqual(self.service.observe_maintenance(), (healthy, None))
+                self.assertEqual(run.call_count, 2)
+        stopped = self.state(False)
+        with patch.object(self.service, "_command", return_value=stopped) as run:
+            self.assertEqual(self.service.observe_maintenance(), (stopped, None))
+        run.assert_called_once_with(["--consumer-setup-observe"], read_only=True)
+
+    def test_passive_read_does_not_cache_authority_for_later_update(self):
+        with patch.object(self.service, "_command", side_effect=[self.state(), {"ok": True}, self.state(False)]) as run:
+            self.service.observe_maintenance()
+            with self.assertRaisesRegex(ValueError, "Start Amplifier"):
+                self.service.maintenance("update")
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [["--consumer-setup-observe"], ["service", "status", "--json"], ["--consumer-setup-observe"]])
+
     def test_launcher_not_writable_by_other_users(self):
         self.service.launcher.chmod(0o777)
         with patch("subprocess.Popen") as spawn, self.assertRaises(ValueError):

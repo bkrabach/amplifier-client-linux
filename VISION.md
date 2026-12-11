@@ -32,8 +32,11 @@ repo; [implementation status](docs/validation.md) does not redefine them.
    administrator approval. Keep its instructions usable inside Amplifier when
    no browser or approval agent is available; do not call that unfinished entry ready.
 7. APT owns the desktop package and system engine. The service's updater owns
-   service files. Neither replaces the other's files. Headless and WSL service
-   installations require no Linux desktop shell.
+   service files. One Update selects both parts of an integrated installation;
+   Ubuntu's package manager replaces the selected desktop package after normal
+   administrator approval. An app-only maintenance reopen keeps unchanged service
+   work running, preserving windows and unfinished work. Neither owner replaces
+   the other's files. Headless and WSL service installations require no Linux desktop shell.
 8. Settings stays in the current app window and remains usable when no service is available. Its
    six groups are General, AI & tools, Computers, Appearance & notifications,
    Updates & repair, and Privacy & data. Native preferences stay native; host

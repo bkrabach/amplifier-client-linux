@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,9 +13,32 @@ import tomllib
 
 EXECUTABLES = {"usr/bin/amplifier-desktop",
                "usr/lib/amplifier-desktop/amplifier-certificate-setup"}
+IDENTITY = "usr/lib/amplifier-desktop/identity.json"
 
 
-def build(destination: Path):
+def identity(source, files, version, revision=None):
+    """Bind installed native files to their exact original authoring revision."""
+    revision = revision or subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError("Choose the exact native source revision")
+    originals = {original for original, _ in files}
+    originals.update(source / name for name in ("pyproject.toml", "packaging/postinst", "packaging/prerm"))
+    for original in originals:
+        expected = subprocess.check_output(
+            ["git", "show", revision + ":" + original.relative_to(source).as_posix()], cwd=source)
+        if original.read_bytes() != expected:
+            raise ValueError("Commit the native package inputs before binding their source")
+    value = {"schemaVersion": 1, "product": "amplifier-client-linux", "source": revision,
+             "version": version, "entrypoint": "/usr/bin/amplifier-desktop",
+             "files": [{"path": "/" + target.as_posix(), "size": original.stat().st_size,
+                        "sha256": hashlib.sha256(original.read_bytes()).hexdigest(),
+                        "mode": 0o755 if target.as_posix() in EXECUTABLES else 0o644}
+                       for original, target in sorted(files, key=lambda item: item[1].as_posix())]}
+    return value, (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
+def build(destination: Path, *, revision=None):
     source = Path(__file__).resolve().parents[1]
     version = tomllib.loads((source / "pyproject.toml").read_text())["project"]["version"]
     destination.mkdir(parents=True, exist_ok=True)
@@ -38,11 +62,14 @@ def build(destination: Path):
                   (source / "assets/LICENSE", Path("usr/share/doc/amplifier-desktop/branding-license")),
                   (source / "assets/origin.json", Path("usr/share/doc/amplifier-desktop/branding-origin.json")),
                   (source / "packaging/amplifier-desktop.apparmor", Path("etc/apparmor.d/amplifier-desktop"))]
+        native, native_raw = identity(source, files, version, revision)
         for original, target in files:
             target = root / target
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(original, target)
             target.chmod(0o755 if target.relative_to(root).as_posix() in EXECUTABLES else 0o644)
+        (root / IDENTITY).write_bytes(native_raw)
+        (root / IDENTITY).chmod(0o644)
         for folder in [root, *(p for p in root.rglob("*") if p.is_dir())]:
             folder.chmod(0o755)
         control = root / "DEBIAN"
@@ -66,11 +93,13 @@ def build(destination: Path):
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(result)], check=True)
         receipt = {"version": version, "file": result.name, "bytes": result.stat().st_size,
                    "sha256": hashlib.sha256(result.read_bytes()).hexdigest(),
+                   "source": native["source"], "manifestSha256": hashlib.sha256(native_raw).hexdigest(),
                    "kind": "unreleased-source-preview", "architecture": "all",
                    "sourceFiles": {str(target): hashlib.sha256(original.read_bytes()).hexdigest()
                                    for original, target in files},
                    "controlFiles": {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                     for p in control.iterdir() if p.is_file()}}
+        receipt["sourceFiles"][IDENTITY] = receipt["manifestSha256"]
         (destination / "package.json").write_text(json.dumps(receipt, indent=2) + "\n")
         return result
 
@@ -78,5 +107,6 @@ def build(destination: Path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("dist"))
+    parser.add_argument("--source", help="Exact native source revision (defaults to HEAD)")
     args = parser.parse_args()
-    print(build(args.output.resolve()))
+    print(build(args.output.resolve(), revision=args.source))

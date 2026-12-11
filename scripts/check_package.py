@@ -30,9 +30,17 @@ def check(directory: Path):
                 assert name in expected and name not in observed
                 assert member.mode == (0o755 if name in EXECUTABLES else 0o644)
                 observed[name] = hashlib.sha256(archive.extractfile(member).read()).hexdigest()
+                if name == "usr/lib/amplifier-desktop/identity.json":
+                    native = json.loads(archive.extractfile(member).read())
             else:
                 assert member.mode == 0o755
     assert observed == expected
+    assert observed["usr/lib/amplifier-desktop/identity.json"] == receipt["manifestSha256"]
+    assert native["product"] == "amplifier-client-linux"
+    assert native["source"] == receipt["source"] and native["version"] == receipt["version"]
+    assert native["entrypoint"] == "/usr/bin/amplifier-desktop"
+    assert {row["path"].removeprefix("/"): row["sha256"] for row in native["files"]} == {
+        name: digest for name, digest in observed.items() if name != "usr/lib/amplifier-desktop/identity.json"}
     controls = subprocess.check_output(["dpkg-deb", "--ctrl-tarfile", str(package)])
     with tarfile.open(fileobj=io.BytesIO(controls), mode="r:") as archive:
         observed_controls = {}
