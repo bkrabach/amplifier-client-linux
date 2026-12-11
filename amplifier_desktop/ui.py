@@ -207,16 +207,15 @@ class Workspace(Gtk.ApplicationWindow):
             return
         page = self.active
         if (page is None or (page.connection.local and not self.owner.local_ready)
-                or page.unavailable):
+                or page.unavailable or (not self.header.integrated and self.mounted_settings is None)):
+            # A committed reconnect/sign-in page need not consume Settings links.
+            # Use the existing native panel until the shared client has answered.
             self.show_offline_settings(group or "general")
         else:
             self.offline_settings = False
             self.overlay.set_visible(True)
             self.show_mounted_settings()
-            if not page.view.get_uri():
-                page.load(wire.settings_url(page.connection.origin, group))
-            else:
-                page.open_settings(group)
+            page.open_settings(group)
         self.present()
 
     def show_offline_settings(self, group="general"):
@@ -1247,6 +1246,11 @@ class Amplifier(Gtk.Application):
             forget.connect("clicked", lambda _b, ident=connection.id: self.forget_computer(ident))
             row.append(forget)
             box.append(row)
+            if available and connection.local and connection.origin.startswith("https://"):
+                certificate = Gtk.Button(label="Set up secure connection…",
+                                         sensitive=not self.local_busy and not self.setup_busy and not self.certificate_busy)
+                certificate.connect("clicked", lambda *_: self.open_certificate_setup())
+                box.append(certificate)
         add = Gtk.Button(label="Add computer")
         add.connect("clicked", lambda *_: self.add_computer())
         box.append(add)

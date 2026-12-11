@@ -132,6 +132,50 @@ class NativeSetupTest(unittest.TestCase):
             self.assertFalse(button.get_sensitive())
             window.close()
 
+    @staticmethod
+    def computer_buttons(window):
+        buttons = []
+        child = window.settings_pages["computers"].get_first_child()
+        while child:
+            if isinstance(child, Gtk.Button):
+                buttons.append(child)
+            child = child.get_next_sibling()
+        return buttons
+
+    def test_computers_local_https_opens_existing_certificate_approval(self):
+        self.state["network"] = {"origin": "https://localhost:8941", "caFingerprint": "fixture-ca"}
+        self.app.local = LocalService(self.installed)
+        connection = self.app.register_local(self.state)
+        window = self.app.settings("computers")
+        button = next(item for item in self.computer_buttons(window)
+                      if item.get_label() == "Set up secure connection…")
+        with patch("amplifier_desktop.certificate_setup.instructions", return_value="Exact local guide"), \
+                patch("amplifier_desktop.certificate_setup.approve", return_value={"ok": False, "status": "cancelled", "message": "Cancelled"}) as approval, \
+                patch.object(self.app, "_external") as browser, patch.object(self.app.local, "start") as start:
+            button.emit("clicked")
+            approve, _ = self.certificate_controls(self.app.certificate_window)
+            approve.emit("clicked")
+            spin(lambda: not self.app.certificate_busy)
+            approval.assert_called_once_with(self.app.local)
+            self.assertEqual(self.app.local.expected_binding, connection.binding)
+            self.assertIs(self.app.workspaces[-1], window)
+            browser.assert_not_called()
+            start.assert_not_called()
+            self.app.certificate_window.close()
+
+    def test_computers_do_not_offer_certificate_setup_for_remote_http_or_missing_install(self):
+        for local, address, available in [(False, "https://other.invalid", True),
+                                          (True, self.address, True),
+                                          (True, "https://localhost:8941", False)]:
+            with self.subTest(local=local, address=address, available=available):
+                self.app.registry.items.clear()
+                connection = Connection.create("Fixture", address, local=local, retained_local_http=local)
+                self.app.registry.items[connection.id] = connection
+                self.app.local = LocalService(self.installed if available else self.root / "absent")
+                window = self.app.settings("computers")
+                self.assertNotIn("Set up secure connection…",
+                                 [item.get_label() for item in self.computer_buttons(window)])
+
     def test_first_run_calls_real_bootstrap_observes_registers_and_opens_workspace(self):
         self.app.activate()
         self.assertTrue(self.app.workspaces[-1].get_visible())
