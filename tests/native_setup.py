@@ -577,8 +577,8 @@ class NativeSetupTest(unittest.TestCase):
 
     def test_passive_ready_never_elevates_or_replays_without_same_explicit_foreground_update(self):
         window = self.restart_window()
-        result = {"ok": True, "maintenance": {"updates": {"nativeUpdate": {
-            "operation": "a" * 32, "requestSha256": "b" * 64, "status": "native-ready", "readyToExit": True}}}}
+        result = {"ok": True, "maintenance": {"updates": {"phase": "checked"}, "nativeUpdate": {
+            "operation": "a" * 32, "requestSha256": "b" * 64, "status": "native-ready", "readyToExit": True}}}
         with patch.object(self.app, "get_active_window", return_value=window), \
                 patch.object(self.app, "reopen_native_update") as reopen:
             self.app.observe_native_update(result)
@@ -586,7 +586,7 @@ class NativeSetupTest(unittest.TestCase):
             self.authorize_update(window, "a" * 32)
             self.app.observe_native_update(result)
             reopen.assert_not_called()  # A later foreground observation is not new approval.
-            result["maintenance"]["updates"]["nativeUpdate"]["operation"] = "c" * 32
+            result["maintenance"]["nativeUpdate"]["operation"] = "c" * 32
             self.authorize_update(window, "c" * 32)
             # Moving focus is not withdrawal of the originating Update gesture.
             with patch.object(self.app, "get_active_window", return_value=None):
@@ -601,12 +601,12 @@ class NativeSetupTest(unittest.TestCase):
         original = window.connection
         remote = Connection.create("Another registration", "https://remote.example")
         self.app.registry.add(remote)
-        result = {"ok": True, "maintenance": {"updates": {"nativeUpdate": {
-            "requestSha256": "b" * 64, "status": "native-ready", "readyToExit": True}}}}
+        result = {"ok": True, "maintenance": {"updates": {"phase": "checked"}, "nativeUpdate": {
+            "requestSha256": "b" * 64, "status": "native-ready", "readyToExit": True}}}
         for index, change in enumerate(("registration", "binding", "closed"), 1):
             operation = str(index) * 32
             self.authorize_update(window, operation)
-            result["maintenance"]["updates"]["nativeUpdate"]["operation"] = operation
+            result["maintenance"]["nativeUpdate"]["operation"] = operation
             if change == "registration":
                 window._add_page(remote)
             elif change == "binding":

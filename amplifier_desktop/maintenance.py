@@ -30,7 +30,7 @@ class Request:
     def observed(cls, result):
         if not isinstance(result, dict) or result.get("ok") is not True:
             return None
-        update = result.get("maintenance", {}).get("updates", {}).get("nativeUpdate")
+        update = result.get("maintenance", {}).get("nativeUpdate")
         if (not isinstance(update, dict) or update.get("status") != "native-ready"
                 or update.get("readyToExit") is not True):
             return None
