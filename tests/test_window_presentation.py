@@ -10,6 +10,17 @@ from amplifier_desktop.window_presentation import (
 
 
 class WindowPresentationTest(unittest.TestCase):
+    def test_version_three_local_maintenance_is_presentation_only(self):
+        state = {"version": 3, "revision": 7, "rect": None, "localMaintenance": True}
+        layout = {"version": 3, "type": "layout", "revision": 7,
+                  "viewport": {"width": 1000, "height": 700}, "dragRegions": [],
+                  "background": None, "settings": {"group": "updates"}}
+        for local in (True, False):
+            self.assertTrue(validate(layout, {**state, "localMaintenance": local}, 1000, 700))
+        for local in (None, 1, "true"):
+            self.assertFalse(validate(layout, {**state, "localMaintenance": local}, 1000, 700))
+        self.assertFalse(validate({**layout, "action": "update"}, state, 1000, 700))
+
     def setUp(self):
         self.state = {"version": 1, "revision": 7, "rect": {"x": 80, "y": 0, "width": 820, "height": 48}}
         self.layout = {"version": 1, "type": "layout", "revision": 7,
@@ -99,9 +110,9 @@ class WindowPresentationTest(unittest.TestCase):
             with self.subTest(document=document, revision=revision), self.assertRaises(ValueError):
                 launch_delivery(document, revision, settings_url(origin))
 
-    def test_facade_enables_v2_without_command_receiver(self):
+    def test_facade_enables_v3_without_command_receiver(self):
         page, isolated = scripts("https://computer.example")
-        self.assertIn("version: 2", page)
+        self.assertIn("version: 3", page)
         self.assertNotIn("messageHandlers", page)
         self.assertIn("window !== top", isolated)
         self.assertIn("message?.revision !== state.revision", isolated)

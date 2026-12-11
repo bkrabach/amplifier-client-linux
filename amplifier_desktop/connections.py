@@ -111,6 +111,7 @@ class Connections:
         self.items: dict[str, Connection] = {}
         self.preferred: str | None = None
         self.tempo_visible = False  # New users start quietly; no overlay is implemented yet.
+        self.reopen = None
         if self.path.exists() or self.path.is_symlink():
             flags = os.O_RDONLY | os.O_NOFOLLOW
             with os.fdopen(os.open(self.path, flags), "r", encoding="utf-8") as stream:
@@ -140,10 +141,16 @@ class Connections:
             self.tempo_visible = value.get("tempoVisible", False) is True
             if self.preferred not in self.items:
                 self.preferred = None
+            if "reopen" in value:
+                from .maintenance import checkpoint
+                self.reopen = checkpoint(value["reopen"])
 
     def save(self):
         content = {"schemaVersion": 1, "computers": [asdict(x) for x in self.items.values()],
                    "preferred": self.preferred, "tempoVisible": self.tempo_visible}
+        if self.reopen is not None:
+            from .maintenance import checkpoint
+            content["reopen"] = checkpoint(self.reopen)
         fd, name = tempfile.mkstemp(prefix=".connections-", dir=self.directory)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:

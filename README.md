@@ -37,9 +37,13 @@ package alone does not contain that service installer.
 - **Quit Amplifier** stops the local service this app explicitly manages, after
   confirmation. Remote computers keep running.
 - **Updates & repair** shows the installed service's observed status and offers
-  its normal update and repair actions. A requested update may still be running;
-  use **Refresh status** to follow it. Ubuntu manages the desktop app and WebKit
-  separately, so their update status is not claimed here.
+  one **Check for updates** and **Update Amplifier** for this computer. Update
+  prepares the service and desktop together; Ubuntu asks for administrator
+  approval before replacing its package. Unfinished editors keep the app open.
+  **Reopen to finish update** continues that prepared selection when ready.
+  A requested update may still be running; use **Refresh status** to follow it.
+  Ubuntu manages WebKit and system dependencies separately. Actual package-update
+  and app-reopen qualification remains separate from source and fixture checks.
 
 The Debian package requires Ubuntu's Python, GTK4, WebKit6, AppArmor, certificate
 tools and polkit packages.

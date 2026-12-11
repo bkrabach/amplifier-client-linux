@@ -3,6 +3,7 @@ from http.server import ThreadingHTTPServer
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import threading
 import unittest
@@ -16,7 +17,8 @@ from amplifier_desktop.startup import Startup
 from amplifier_desktop.tray import ITEM, MENU
 from amplifier_desktop.ui import Amplifier, Gio, GLib, SETTINGS_GROUPS
 from amplifier_desktop.window_header import HeaderOverlay, Gtk
-from native_workspace import Handler, spin
+from native_workspace import Handler, spin, js
+from amplifier_desktop.maintenance import Request
 
 
 class NativeSetupTest(unittest.TestCase):
@@ -480,13 +482,14 @@ class NativeSetupTest(unittest.TestCase):
         self.app.settings("updates")
         for result in [{"ok": True, "accepted": True, "completed": False, "status": "accepted", "id": "one", "message": "Update requested."},
                        {"ok": False, "accepted": None, "completed": False, "status": "unknown", "id": "two", "message": "Read service status before trying again."}]:
-            with patch.object(self.local, "maintenance", return_value=result) as command:
+            with patch("amplifier_desktop.ui.uuid.uuid4", return_value=SimpleNamespace(hex="d" * 32)), \
+                    patch.object(self.local, "maintenance", return_value=result) as command:
                 self.app.run_maintenance("update")
                 spin(lambda: not self.app.local_busy)
-                command.assert_called_once_with("update")
+                command.assert_called_once_with("update", request_id="d" * 32)
                 self.app.run_maintenance("update")
                 self.app.run_maintenance("repair")
-                command.assert_called_once_with("update")
+                command.assert_called_once_with("update", request_id="d" * 32)
             self.assertEqual(self.app.maintenance_result, result)
             self.assertEqual(self.app.maintenance_message, result["message"])
             self.assertEqual(self.app.workspaces[-1].settings_stack.get_visible_child_name(), "updates")
@@ -506,14 +509,16 @@ class NativeSetupTest(unittest.TestCase):
         entered, release = threading.Event(), threading.Event()
         result = {"ok": True, "completed": True, "status": "completed", "message": "Update completed."}
 
-        def update(action):
+        def update(action, *, request_id):
             self.assertEqual(action, "update")
+            self.assertEqual(request_id, "d" * 32)
             entered.set()
             if not release.wait(10):
                 raise AssertionError("The test did not release its update")
             return result
 
-        with patch.object(self.local, "maintenance", side_effect=update) as command, \
+        with patch("amplifier_desktop.ui.uuid.uuid4", return_value=SimpleNamespace(hex="d" * 32)), \
+                patch.object(self.local, "maintenance", side_effect=update) as command, \
                 patch.object(self.app, "error") as error, patch.object(self.app, "quit") as quit_app:
             try:
                 self.app.run_maintenance("update")
@@ -524,7 +529,7 @@ class NativeSetupTest(unittest.TestCase):
                 self.app.run_maintenance("status")
                 self.app.open_local()
                 self.app.request_quit()
-                command.assert_called_once_with("update")
+                command.assert_called_once_with("update", request_id="d" * 32)
                 error.assert_called_once()
                 quit_app.assert_not_called()
                 self.assertTrue(self.app.local_busy)
@@ -551,6 +556,174 @@ class NativeSetupTest(unittest.TestCase):
                     text.append(child.get_label())
                 child = child.get_next_sibling()
             self.assertIn("Service: " + version, text)
+
+    def restart_window(self):
+        binding = LocalService.binding(self.state)
+        connection = Connection.create("Restart fixture", self.address, local=True,
+                                       retained_local_http=True, binding=binding)
+        self.app.registry.add(connection)
+        self.app.local_ready = self.app.local_managed = True
+        self.app._local_binding = self.local.expected_binding = binding
+        window = self.app.open_connection(connection.id, new=True)
+        spin(lambda: window.view.get_title() == "Workspace fixture" and not window.view.is_loading())
+        return window
+
+    def authorize_update(self, window, operation):
+        with patch("amplifier_desktop.ui.uuid.uuid4", return_value=SimpleNamespace(hex=operation)), \
+                patch.object(self.app, "background") as background:
+            self.app.run_maintenance("update", window=window)
+            background.assert_called_once()
+        self.app.local_busy = self.app.maintenance_needs_status = False
+
+    def test_passive_ready_never_elevates_or_replays_without_same_explicit_foreground_update(self):
+        window = self.restart_window()
+        result = {"ok": True, "maintenance": {"updates": {"nativeUpdate": {
+            "operation": "a" * 32, "requestSha256": "b" * 64, "status": "native-ready", "readyToExit": True}}}}
+        with patch.object(self.app, "get_active_window", return_value=window), \
+                patch.object(self.app, "reopen_native_update") as reopen:
+            self.app.observe_native_update(result)
+            reopen.assert_not_called()
+            self.authorize_update(window, "a" * 32)
+            self.app.observe_native_update(result)
+            reopen.assert_not_called()  # A later foreground observation is not new approval.
+            result["maintenance"]["updates"]["nativeUpdate"]["operation"] = "c" * 32
+            self.authorize_update(window, "c" * 32)
+            # Moving focus is not withdrawal of the originating Update gesture.
+            with patch.object(self.app, "get_active_window", return_value=None):
+                self.app.observe_native_update(result)
+            self.app.observe_native_update(result)
+            reopen.assert_called_once()
+
+    def test_auto_reopen_requires_original_window_selected_registration_and_binding(self):
+        from dataclasses import replace
+        window = self.restart_window()
+        other = self.app.open_connection(window.connection.id, new=True)
+        original = window.connection
+        remote = Connection.create("Another registration", "https://remote.example")
+        self.app.registry.add(remote)
+        result = {"ok": True, "maintenance": {"updates": {"nativeUpdate": {
+            "requestSha256": "b" * 64, "status": "native-ready", "readyToExit": True}}}}
+        for index, change in enumerate(("registration", "binding", "closed"), 1):
+            operation = str(index) * 32
+            self.authorize_update(window, operation)
+            result["maintenance"]["updates"]["nativeUpdate"]["operation"] = operation
+            if change == "registration":
+                window._add_page(remote)
+            elif change == "binding":
+                self.app.registry.items[original.id] = replace(original, binding={**original.binding, "caFingerprint": "changed"})
+                window.registry_changed()
+            elif change == "closed":
+                window.close()
+                spin(lambda: window not in self.app.workspaces)
+            with patch.object(self.app, "get_active_window", return_value=other), \
+                    patch.object(self.app, "reopen_native_update") as reopen:
+                self.app.observe_native_update(result)
+                reopen.assert_not_called()
+            self.assertEqual(self.app.native_request.operation, operation)  # Deliberate Finish remains available.
+            self.app.registry.items[original.id] = original
+            window.registry_changed()
+            window.select_connection(original.id)
+
+    def test_native_restart_refusal_restores_every_view_and_never_stops_service(self):
+        first = self.restart_window()
+        # Distinct windows at the same registration still have distinct storage IDs.
+        second = self.app.open_connection(first.connection.id, new=True)
+        spin(lambda: second.view.get_title() == "Workspace fixture" and not second.view.is_loading())
+        self.assertNotEqual(first.active.view_id, second.active.view_id)
+        for window, ready in ((first, "true"), (second, "false")):
+            js(window.view, "draft.value='keep';window.amplifierViewLifecycle={version:1,prepareRestart:async requestId=>({version:1,viewId:amplifierView.id,requestId,ready:"
+               + ready + "}),cancelRestart:()=>{window.cancelled=true}};true")
+        self.app.native_request = Request("a" * 32, "b" * 64)
+        with patch.object(self.local, "finish_update") as finish, patch.object(self.local, "stop") as stop:
+            self.app.reopen_native_update()
+            spin(lambda: self.app.restart_attempt is None)
+            finish.assert_not_called()
+            stop.assert_not_called()
+        self.assertIsNone(self.app.registry.reopen)
+        for window in (first, second):
+            self.assertTrue(window.get_sensitive())
+            self.assertEqual(js(window.view, "draft.value"), "keep")
+
+    def test_app_only_commit_saves_opaque_views_and_bypasses_service_quit(self):
+        window = self.restart_window()
+        js(window.view, "window.amplifierViewLifecycle={version:1,prepareRestart:async requestId=>({version:1,viewId:amplifierView.id,requestId,ready:true}),cancelRestart:()=>{}};true")
+        self.app.native_request = Request("a" * 32, "b" * 64)
+        from unittest.mock import Mock
+        finish = Mock()
+        with patch.object(self.local, "finish_update", return_value=finish), \
+                patch.object(self.local, "stop") as stop, patch.object(self.app, "request_quit") as ordinary, \
+                patch.object(self.app, "quit") as exit_app:
+            self.app.reopen_native_update()
+            spin(lambda: exit_app.called)
+            finish.commit.assert_called_once()
+            stop.assert_not_called()
+            ordinary.assert_not_called()
+        self.app.local_busy = False  # The intercepted process exit above is a fixture only.
+        saved = json.loads(self.app.registry.path.read_text())["reopen"]
+        self.assertEqual(saved["windows"][0]["pages"][0]["viewId"], window.active.view_id)
+        self.assertNotIn("url", saved["windows"][0]["pages"][0])
+
+    def test_late_old_page_receipt_cannot_cancel_or_complete_new_preparation(self):
+        from unittest.mock import Mock
+        window = self.restart_window()
+        js(window.view, "window.preparations=[];window.amplifierViewLifecycle={version:1,prepareRestart:requestId=>new Promise(resolve=>preparations.push({requestId,resolve})),cancelRestart:()=>{}};true")
+        self.app.native_request = Request("a" * 32, "b" * 64)
+        finish = Mock()
+        with patch.object(self.local, "finish_update", return_value=finish), patch.object(self.app, "quit") as exit_app:
+            self.app.reopen_native_update()
+            spin(lambda: js(window.view, "preparations.length") == 1)
+            self.app.cancel_native_reopen()
+            self.app.reopen_native_update()
+            current = self.app.restart_attempt
+            spin(lambda: js(window.view, "preparations.length") == 2)
+            js(window.view, "preparations[0].resolve({version:1,viewId:amplifierView.id,requestId:preparations[0].requestId,ready:false});true")
+            self.assertIs(self.app.restart_attempt, current)
+            finish.commit.assert_not_called()
+            js(window.view, "preparations[1].resolve({version:1,viewId:amplifierView.id,requestId:preparations[1].requestId,ready:true});true")
+            spin(lambda: exit_app.called)
+            finish.commit.assert_called_once()
+        self.app.local_busy = False
+
+    def test_changed_page_set_refuses_original_readiness(self):
+        window = self.restart_window()
+        first = window.active
+        js(first.view, "window.amplifierViewLifecycle={version:1,prepareRestart:requestId=>new Promise(resolve=>{window.complete=()=>resolve({version:1,viewId:amplifierView.id,requestId,ready:true})}),cancelRestart:()=>{}};true")
+        self.app.native_request = Request("a" * 32, "b" * 64)
+        with patch.object(self.local, "finish_update") as finish:
+            self.app.reopen_native_update()
+            spin(lambda: js(first.view, "typeof complete") == "function")
+            added = Connection.create("Another view", "https://remote.example")
+            self.app.registry.add(added)
+            window._add_page(added)
+            js(first.view, "complete();true")
+            spin(lambda: self.app.restart_attempt is None)
+            finish.assert_not_called()
+        self.assertTrue(window.get_sensitive())
+
+    def test_checkpoint_write_refusal_cancels_handoff_and_keeps_work(self):
+        from unittest.mock import Mock
+        window = self.restart_window()
+        js(window.view, "draft.value='retained';window.amplifierViewLifecycle={version:1,prepareRestart:async requestId=>({version:1,viewId:amplifierView.id,requestId,ready:true}),cancelRestart:()=>{}};true")
+        self.app.native_request = Request("a" * 32, "b" * 64)
+        finish = Mock()
+        with patch.object(self.local, "finish_update", return_value=finish), \
+                patch.object(self.app.registry, "save", side_effect=OSError("fixture write refusal")), \
+                patch.object(self.app, "quit") as exit_app:
+            self.app.reopen_native_update()
+            spin(lambda: self.app.restart_attempt is None)
+            finish.cancel.assert_called_once()
+            finish.commit.assert_not_called()
+            exit_app.assert_not_called()
+        self.assertIsNone(self.app.registry.reopen)
+        self.assertTrue(window.get_sensitive())
+        self.assertEqual(js(window.view, "draft.value"), "retained")
+
+    def test_restoring_background_only_checkpoint_never_starts_service_or_window(self):
+        self.app.registry.reopen = {"operation": "a" * 32, "requestSha256": "b" * 64, "windows": []}
+        with patch.object(self.local, "start") as start:
+            self.assertTrue(self.app.restore_update_windows())
+            start.assert_not_called()
+        self.assertEqual(self.app.workspaces, [])
 
 
 if __name__ == "__main__":

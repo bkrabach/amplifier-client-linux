@@ -5,6 +5,7 @@ import os
 import json
 from pathlib import Path
 import threading
+import uuid
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -18,6 +19,7 @@ from .setup import Setup
 from .startup import Startup
 from .tray import Tray
 from . import certificate_setup
+from . import maintenance
 from .window_header import HeaderOverlay, WindowHeader
 from . import window_presentation as wire
 
@@ -125,8 +127,8 @@ class Workspace(Gtk.ApplicationWindow):
     def _tls_failed(self):
         return self.active._tls_failed
 
-    def _add_page(self, connection, *, related_view=None):
-        page = WorkspacePage(self, connection, related_view=related_view)
+    def _add_page(self, connection, *, related_view=None, view_id=None):
+        page = WorkspacePage(self, connection, related_view=related_view, view_id=view_id)
         self.pages[connection.id] = page
         self.stack.add_named(page, connection.id)
         self.active = page
@@ -317,6 +319,7 @@ class Workspace(Gtk.ApplicationWindow):
             self.show_settings_group(self.settings_group)
 
     def closing(self, _window):
+        self.owner.cancel_native_reopen()
         if self in self.owner.workspaces:
             self.owner.workspaces.remove(self)
         for page in self.pages.values():
@@ -327,11 +330,12 @@ class Workspace(Gtk.ApplicationWindow):
 
 class WorkspacePage(Gtk.Box):
     """A retained computer page; callbacks never follow a later window selection."""
-    def __init__(self, window, connection, *, related_view=None):
+    def __init__(self, window, connection, *, related_view=None, view_id=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.window = window
         self.owner = application = window.owner
         self.connection = connection
+        self.view_id = view_id or uuid.uuid4().hex
         self.pending_dialogs = []
         self.unavailable = False
         self.launch_document = None
@@ -356,6 +360,9 @@ class WorkspacePage(Gtk.Box):
             self.view = WebKit.WebView(network_session=application.network_session(connection), user_content_manager=WebKit.UserContentManager())
         else:
             self.view = WebKit.WebView(related_view=related_view, user_content_manager=WebKit.UserContentManager())
+        self.view.get_user_content_manager().add_script(WebKit.UserScript.new(
+            maintenance.view_script(self.view_id, connection.origin),
+            WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserScriptInjectionTime.START, None, None))
         self.view.set_hexpand(True)
         self.view.set_vexpand(True)
         settings = self.view.get_settings()
@@ -517,6 +524,7 @@ class WorkspacePage(Gtk.Box):
     def load_changed(self, _view, event):
         self.window.header.navigation(self, event)
         if event == WebKit.LoadEvent.STARTED:
+            self.owner.cancel_native_reopen()
             self._tls_failed = False
             self.unavailable = False
             self.launch_epoch += 1
@@ -624,6 +632,13 @@ class Amplifier(Gtk.Application):
         self.maintenance_result = None
         self.maintenance_message = ""
         self.maintenance_needs_status = False
+        self.native_request = None
+        self.native_authorized_request = None
+        self._local_binding = None
+        self.native_attempted = set()
+        self.restart_attempt = None
+        self.restart_timer = 0
+        self._resume_attempted = False
         self.tray = None
         self.status_timer = 0
         saved = next((item for item in self.registry.items.values() if item.local and item.binding), None)
@@ -691,7 +706,8 @@ class Amplifier(Gtk.Application):
         self.local_status = message
         presentation = (message, self.local_state, self.local_managed, self.local_busy, self.setup_busy,
                         self.setup_message, self.setup_needs_attention, self.maintenance_message,
-                        self.maintenance_result, self.maintenance_needs_status)
+                        self.maintenance_result, self.maintenance_needs_status,
+                        self._local_binding, self.native_request)
         if presentation == self._presented_status:
             return
         self._presented_status = presentation
@@ -699,6 +715,8 @@ class Amplifier(Gtk.Application):
             self.tray.update(message, managed=self.local_managed,
                              busy=self.local_busy or self.setup_busy, state=self.local_state)
         self.rebuild_computers()
+        for window in self.workspaces:
+            window.header.queue_geometry()
 
     def observe_local(self):
         # Sign-in startup is passive. Only an already bound local installation
@@ -707,21 +725,26 @@ class Amplifier(Gtk.Application):
         if saved is None or self._local_observation is not None or self.local_busy or self.setup_busy:
             return GLib.SOURCE_CONTINUE
         observation = self._local_observation = object()
-        def done(value, error):
+        def done(read, error):
             if self._local_observation is not observation:
                 return
             self._local_observation = None
             if error:
+                self._local_binding = None
                 self.local_ready = False
                 self.local_state = "unknown"
                 self.present_status("Local connection needs attention")
                 return
+            value, status = read
+            self._local_binding = self.local.binding(value) if value.get("ok") is True else None
             self.local_managed = value["service"].get("registered") is True
             self.local_ready = value["ok"] is True
             self.local_state = self.observed_state(value)
             self.present_status(self.observed_status(value))
+            if status is not None:
+                self.observe_native_update(status)
         self.local.expected_binding = saved.binding
-        self.background(self.local.observe, done)
+        self.background(self.local.observe_maintenance, done)
         return GLib.SOURCE_CONTINUE
 
     @staticmethod
@@ -764,6 +787,10 @@ class Amplifier(Gtk.Application):
         return 0
 
     def do_activate(self):
+        if not self._resume_attempted:
+            self._resume_attempted = True
+            if self.restore_update_windows():
+                return
         if self.workspaces:
             self.workspaces[-1].present()
         elif self.registry.preferred:
@@ -1124,7 +1151,197 @@ class Amplifier(Gtk.Application):
                "Quit and stop" if quitting else command.capitalize(), answer)
 
     def request_quit(self):
+        if self.restart_attempt is not None:
+            self.cancel_native_reopen()
+            return
         self.confirm_service("stop", quitting=True)
+
+    def observe_native_update(self, result):
+        try:
+            request = maintenance.Request.observed(result)
+        except (ValueError, TypeError, AttributeError):
+            request = None
+        self.native_request = request
+        self.present_status(self.local_status)
+        if request is not None and request not in self.native_attempted:
+            self.native_attempted.add(request)  # Background readiness never auto-opens approval later.
+            authorized = self.native_authorized_request
+            if authorized is not None:
+                operation, window, registration, binding = authorized
+                if (request.operation == operation and window in self.workspaces and window.connection is not None
+                        and window.connection.id == registration
+                        and maintenance.binding(window.connection) == binding
+                        and self.local_maintenance(window.connection)):
+                    self.reopen_native_update()
+
+    def local_maintenance(self, connection):
+        """Presentation follows the managed registration, never an origin alone."""
+        return bool(connection.local and connection.binding and self.local_managed
+                    and self.registry.items.get(connection.id) == connection
+                    and self._local_binding == connection.binding
+                    and self.local.expected_binding == connection.binding)
+
+    def restart_current(self, attempt):
+        return (self.restart_attempt is attempt and self.native_request == attempt["request"]
+            and tuple(self.workspaces) == attempt["windows"]
+            and tuple(page for window in self.workspaces for page in window.pages.values())
+                == tuple(page for page, _epoch, _binding in attempt["pages"])
+            and all(page in page.window.pages.values() and page.launch_epoch == epoch
+                    and self.registry.items.get(page.connection.id) == page.connection
+                    and maintenance.binding(page.connection) == binding
+                    for page, epoch, binding in attempt["pages"]))
+
+    def cancel_native_reopen(self, message=None):
+        attempt = self.restart_attempt
+        if attempt is None:
+            return
+        self.restart_attempt = None  # Late page/pipe callbacks cannot authorize exit.
+        if self.restart_timer:
+            GLib.source_remove(self.restart_timer)
+            self.restart_timer = 0
+        if attempt.get("finish"):
+            attempt["finish"].cancel()
+        for page, _epoch, _binding in attempt["pages"]:
+            page.view.evaluate_javascript(maintenance.cancel_script(attempt["request"]),
+                                          -1, None, None, None, None)
+        for window in attempt["windows"]:
+            window.set_sensitive(True)
+        self.local_busy = False
+        self.maintenance_message = message or "The app stayed open. Reopen to finish the prepared update when your work is ready."
+        self.maintenance_needs_status = True
+        self.present_status(self.local_status)
+
+    def reopen_native_update(self):
+        request = self.native_request
+        if (request is None or self.restart_attempt is not None or self.local_busy
+                or self.setup_busy or self.certificate_busy or self.forgetting):
+            return
+        pages = tuple((page, page.launch_epoch, maintenance.binding(page.connection))
+                      for window in self.workspaces for page in window.pages.values())
+        attempt = {"request": request, "windows": tuple(self.workspaces), "pages": pages,
+                   "remaining": len(pages), "finish": None}
+        self.restart_attempt = attempt
+        self.local_busy = True
+        self._local_observation = None
+        for window in attempt["windows"]:
+            window.set_sensitive(False)
+        def expired():
+            self.restart_timer = 0
+            if self.restart_attempt is attempt:
+                self.cancel_native_reopen("The app could not confirm that every view is ready. Your windows stayed open.")
+            return GLib.SOURCE_REMOVE
+        self.restart_timer = GLib.timeout_add_seconds(30, expired)
+        if not pages:
+            self.finish_native_reopen(attempt)
+            return
+        for page, _epoch, _binding in pages:
+            if page.pending_dialogs or page.view.is_loading() or not page.connection.owns(page.view.get_uri() or ""):
+                self.cancel_native_reopen()
+                return
+            def prepared(view, result, captured=page):
+                if self.restart_attempt is not attempt:
+                    return
+                if not self.restart_current(attempt):
+                    self.cancel_native_reopen()
+                    return
+                try:
+                    raw = view.call_async_javascript_function_finish(result).to_json(0)
+                    ready = maintenance.prepared(json.loads(raw), captured.view_id, request)
+                except (GLib.Error, ValueError, TypeError):
+                    ready = False
+                if not ready:
+                    self.cancel_native_reopen("Save unfinished editors and let current input finish, then reopen to complete the update. Your windows were kept.")
+                    return
+                attempt["remaining"] -= 1
+                if attempt["remaining"] == 0:
+                    self.finish_native_reopen(attempt)
+            page.view.call_async_javascript_function(
+                maintenance.prepare_script(page.view_id, request, page.connection.origin),
+                -1, None, None, None, None, prepared)
+
+    def update_window_checkpoint(self, request):
+        windows = []
+        active = self.get_active_window()
+        ordered = [w for w in self.workspaces if w is not active] + ([active] if active in self.workspaces else [])
+        for window in ordered:
+            windows.append({"pages": [{"registration": p.connection.id, "viewId": p.view_id,
+                                       "binding": maintenance.binding(p.connection)} for p in window.pages.values()],
+                "active": window.active.connection.id if window.active else None,
+                "width": max(1, window.get_width()), "height": max(1, window.get_height()),
+                "maximized": window.is_maximized(), "fullscreen": window.is_fullscreen(),
+                "settings": window.settings_group if window.offline_settings else None})
+        return maintenance.checkpoint({"operation": request.operation, "requestSha256": request.digest,
+                                       "windows": windows})
+
+    def finish_native_reopen(self, attempt):
+        if not self.restart_current(attempt):
+            self.cancel_native_reopen()
+            return
+        def ready(finish, error):
+            if self.restart_attempt is not attempt:
+                if finish:
+                    finish.cancel()
+                return
+            attempt["finish"] = finish
+            if error or not self.restart_current(attempt):
+                self.cancel_native_reopen("The installed update owner did not confirm preparation. The app stayed open; inspect the original update status.")
+                return
+            previous = self.registry.reopen
+            try:
+                self.registry.reopen = self.update_window_checkpoint(attempt["request"])
+                self.registry.save()
+            except (OSError, ValueError):
+                self.registry.reopen = previous
+                self.cancel_native_reopen("The app could not save its window identities. Your windows stayed open.")
+                return
+            try:
+                finish.commit()
+            except (OSError, ValueError):
+                self.cancel_native_reopen("The update handoff is unconfirmed and may be waiting for this app to close. Its original request and saved windows were kept.")
+                return
+            if self.restart_timer:
+                GLib.source_remove(self.restart_timer)
+                self.restart_timer = 0
+            self.restart_attempt = None
+            self.quit()  # App-only exit; never request_quit/confirm_service/Stop.
+        self.background(lambda: self.local.finish_update(attempt["request"]), ready)
+
+    def restore_update_windows(self):
+        saved = self.registry.reopen
+        if saved is None:
+            return False
+        try:
+            saved = maintenance.checkpoint(saved)
+            for row in saved["windows"]:
+                for page in row["pages"]:
+                    connection = self.registry.items.get(page["registration"])
+                    if connection is None or maintenance.binding(connection) != page["binding"]:
+                        raise ValueError("A saved computer changed. The update's window identities were kept; choose Computers to reopen it deliberately.")
+            for row in saved["windows"]:
+                window = Workspace(self)
+                self.workspaces.append(window)
+                window.set_default_size(row["width"], row["height"])
+                for page in row["pages"]:
+                    view = window._add_page(self.registry.items[page["registration"]], view_id=page["viewId"])
+                    view.load()  # Existing web viewStorage restores its destination and work.
+                if row["active"] is not None:
+                    window.active = window.pages[row["active"]]
+                    window.stack.set_visible_child(window.active)
+                if row["settings"] is not None:
+                    window.show_offline_settings(row["settings"])
+                if row["maximized"]:
+                    window.maximize()
+                if row["fullscreen"]:
+                    window.fullscreen()
+                window.present()
+            self.registry.reopen = None
+            self.registry.save()
+        except (OSError, ValueError) as error:
+            self.registry.reopen = saved
+            self.maintenance_message = str(error)
+            self.maintenance_needs_status = True
+            self.settings("updates")
+        return True  # An empty checkpoint remains background-only; no service Start.
 
     def computers(self):
         self.settings("computers")
@@ -1140,7 +1357,7 @@ class Amplifier(Gtk.Application):
         window.open_settings(group)
         return window
 
-    def run_maintenance(self, action):
+    def run_maintenance(self, action, *, window=None):
         if self.local_busy or self.setup_busy or self.certificate_busy or (action != "status" and self.maintenance_needs_status):
             return
         if action == "repair":
@@ -1150,6 +1367,13 @@ class Amplifier(Gtk.Application):
             if self.local_busy or self.setup_busy or self.certificate_busy or (action != "status" and self.maintenance_needs_status):
                 return
             self.local_busy = True
+            request_id = uuid.uuid4().hex if action == "update" else None
+            if request_id is not None:
+                source = window if window is not None else self.get_active_window()
+                self.native_authorized_request = (
+                    request_id, source, source.connection.id, maintenance.binding(source.connection)
+                ) if (source in self.workspaces and source.connection is not None
+                      and self.local_maintenance(source.connection)) else None
             if action != "status":
                 self.maintenance_needs_status = True
             self._local_observation = None
@@ -1173,7 +1397,8 @@ class Amplifier(Gtk.Application):
                                                 or result.get("message") or "The request outcome is not confirmed. Refresh status before trying again.")
                 self.present_status(self.local_status)
                 self.observe_local()
-            self.background(lambda: self.local.maintenance(action), done)
+            self.background(lambda: self.local.maintenance(action, request_id=request_id)
+                            if request_id is not None else self.local.maintenance(action), done)
         run()
 
     def repair_with_installer(self):
@@ -1266,30 +1491,27 @@ class Amplifier(Gtk.Application):
         manage.connect("clicked", lambda *_: window.open_settings("computers"))
         privacy.append(manage)
         updates = window.settings_pages["updates"]
-        # The mounted local page owns service updates; native recovery stays here.
-        web_local_updates = (window.connection is not None and window.connection.local
-                             and not window.offline_settings
-                             and window.mounted_settings == {"group": "updates"})
-        if not web_local_updates:
-            updates.append(Gtk.Label(label="Amplifier service on this computer", xalign=0))
-            updates.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
+        # v3 only suppresses the web's duplicate controls for the exact local
+        # registration. Native actions always use their installed local owner.
+        updates.append(Gtk.Label(label="Amplifier on this Ubuntu computer", xalign=0))
+        updates.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
         if self.local.issue:
             updates.append(Gtk.Label(label=self.local.issue, wrap=True, xalign=0))
-        updates.append(Gtk.Label(label="Open the latest Amplifier installer to update this desktop app. Amplifier updates its service and tools here.", wrap=True, xalign=0))
+        updates.append(Gtk.Label(label="Update Amplifier prepares the service and this desktop app together. Ubuntu asks for administrator approval before replacing its package.", wrap=True, xalign=0))
+        if self.native_request is not None:
+            reopen = Gtk.Button(label="Reopen to finish update", sensitive=not self.local_busy and not self.setup_busy and not self.certificate_busy)
+            reopen.connect("clicked", lambda *_: self.reopen_native_update())
+            updates.append(reopen)
         if self.setup_message:
             updates.append(Gtk.Label(label=self.setup_message, wrap=True, xalign=0))
-        if self.maintenance_message and (not web_local_updates or self.maintenance_needs_status):
+        if self.maintenance_message:
             updates.append(Gtk.Label(label=self.maintenance_message, wrap=True, xalign=0, selectable=True))
-        observed = {} if web_local_updates else (self.maintenance_result or {}).get("maintenance", {})
+        observed = (self.maintenance_result or {}).get("maintenance", {})
         for part in observed.get("parts", []):
             if isinstance(part, dict):
                 updates.append(Gtk.Label(label=f"{part.get('name') or part.get('id')}: {part.get('version') or part.get('current') or 'Not observed'}", wrap=True, xalign=0))
         for label, action in [("Refresh status", "status"), ("Check for updates", "check"),
                               ("Update Amplifier", "update"), ("Repair Amplifier…", "repair")]:
-            if web_local_updates and action in {"check", "update"}:
-                continue
-            if web_local_updates and action == "status" and not self.maintenance_needs_status:
-                continue
             enabled = available and self.local_managed and not self.local_busy and not self.setup_busy
             if action in {"check", "update"}:
                 enabled = enabled and self.local_ready
@@ -1299,7 +1521,7 @@ class Amplifier(Gtk.Application):
             if action != "status" and self.maintenance_needs_status:
                 enabled = False
             button = Gtk.Button(label=label, sensitive=enabled)
-            button.connect("clicked", lambda _button, name=action: self.run_maintenance(name))
+            button.connect("clicked", lambda _button, name=action: self.run_maintenance(name, window=window))
             updates.append(button)
         if (available or self.local.issue or self.local_managed) and not self.setup.available():
             updates.append(Gtk.Label(label="Install the complete Amplifier Ubuntu package to repair the local service. Saved computers remain available.", wrap=True, xalign=0))

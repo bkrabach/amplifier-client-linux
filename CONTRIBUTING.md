@@ -59,7 +59,14 @@ WebKit sandbox. The hosted workflow installs and removes only its owned package;
 Package construction uses temporary staging and removes it afterward. It refuses
 to overwrite an existing package; use a different output directory for changed
 source. `dist/package.json` records the package hash and included source hashes.
-Building or inspecting a package does not install it.
+The package also includes a root-owned native identity/inventory. Package inputs
+must match the chosen committed revision (`--source`, default `HEAD`); commit
+source before package checks instead of stamping dirty bytes as a prior revision.
+Building or inspecting a package does not install it. The restart unit checks use
+fixed local pipe and view-protocol fixtures. Native setup checks separately cover
+all-view refusal, app-only exit, exact local-maintenance presentation and saved
+opaque identities; actual installed package approval and two-process restoration
+remain a separate qualification.
 
 Keep changes in the owners described by [the architecture](docs/architecture.md).
 Explain the observable change, affected checks and remaining limitations in PRs.

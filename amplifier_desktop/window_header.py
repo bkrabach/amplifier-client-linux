@@ -199,8 +199,9 @@ class WindowHeader:
                    and not self.window.is_fullscreen() and width * scale > left + right + 32)
         rect = {"x": left / scale, "y": 0, "width": width - (left + right) / scale,
                 "height": min(title_height / scale, height)} if visible else None
-        value = {"version": 2, "origin": self.origin(page), "visible": visible, "rect": rect,
-                 "scale": scale, "computerName": page.connection.name[:160]}
+        value = {"version": 3, "origin": self.origin(page), "visible": visible, "rect": rect,
+                 "scale": scale, "computerName": page.connection.name[:160],
+                 "localMaintenance": self.window.owner.local_maintenance(page.connection)}
         if self.state and all(self.state.get(k) == v for k, v in value.items()):
             return GLib.SOURCE_REMOVE
         self.revision += 1

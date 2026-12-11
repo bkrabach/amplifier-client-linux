@@ -107,6 +107,7 @@ class NativeWorkspaceTest(unittest.TestCase):
         cls.external = []
         cls.local = Mock()
         cls.local.available.return_value = False
+        cls.local.observe_maintenance.side_effect = ValueError("This fixture has no installed service")
         cls.local.issue = None
         cls.app = Amplifier(config_root=cls.root / "settings", data_root=cls.root / "data",
                             local=cls.local, external=cls.external.append)
@@ -176,7 +177,7 @@ class NativeWorkspaceTest(unittest.TestCase):
           window.settingsGroup=null; window.settingsVisible=false;
           window.settingsLayout=()=>{
             const s=amplifierWindow.getState(); if(!s)return;
-            amplifierWindow.postMessage({version:2,type:'layout',revision:s.revision,
+            amplifierWindow.postMessage({version:s.version,type:'layout',revision:s.revision,
               viewport:{width:innerWidth,height:innerHeight},dragRegions:s.rect?[s.rect]:[],
               background:'#102030',settings:settingsVisible?{group:settingsGroup}:null});
           };
@@ -224,7 +225,7 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertEqual([call for call in self.local.method_calls
                           if call[0] in {"start", "stop", "restart", "maintenance"}], effects)
 
-    def test_local_web_updates_has_one_service_entry_and_keeps_native_recovery(self):
+    def test_local_v3_updates_has_one_native_entry_and_keeps_native_recovery(self):
         observed = {"ok": True, "service": "running", "maintenance": {
             "updates": {"currentStatus": {"title": "Current"}},
             "parts": [{"name": "Service", "version": "99.0"}]}}
@@ -237,12 +238,22 @@ class NativeWorkspaceTest(unittest.TestCase):
                 child = child.get_next_sibling()
             return children
 
+        root = self.root / "bound-native-maintenance"
+        binding = {"root": str(root), "launcher": str(root / "bin/amplifier"), "home": str(root / "app"),
+                   "origin": self.address, "caFingerprint": ""}
+        connection = Connection.create("Owned local fixture", self.address, local=True,
+                                       retained_local_http=True, binding=binding)
+        self.addCleanup(lambda: self.app.registry.items.pop(connection.id, None))
         with patch.object(self.local, "available", return_value=True), \
+                patch.object(self.local, "expected_binding", binding), \
+                patch.object(self.local, "binding", return_value=binding), \
+                patch.object(self.local, "observe_maintenance", return_value=(
+                    {"ok": True, "service": {"registered": True, "ready": True}}, observed)), \
                 patch.object(self.app.setup, "available", return_value=True), \
                 patch.multiple(self.app, local_managed=True, local_ready=True,
                                local_status="Running on this computer", maintenance_result=observed,
-                               maintenance_message="Current", maintenance_needs_status=False):
-            work = self.window()
+                               _local_binding=binding, maintenance_message="Current", maintenance_needs_status=False):
+            work = self.window(connection)
             self.settings_page(work)
             view, connection = work.view, work.connection
             js(view, "draft.value='keep during maintenance';true")
@@ -250,11 +261,13 @@ class NativeWorkspaceTest(unittest.TestCase):
             work.open_settings("updates")
             spin(lambda: work.mounted_settings == {"group": "updates"})
             shown = controls(work)
-            for duplicate in ("Check for updates", "Update Amplifier", "Refresh status",
-                              "Running on this computer", "Service: 99.0", "Current"):
-                self.assertNotIn(duplicate, shown)
+            self.assertEqual(js(view, "amplifierWindow.getState().version"), 3)
+            self.assertTrue(js(view, "amplifierWindow.getState().localMaintenance"))
+            for label in ("Check for updates", "Update Amplifier", "Refresh status",
+                          "Running on this computer", "Service: 99.0", "Current"):
+                self.assertIn(label, shown)
             self.assertTrue(shown["Repair Amplifier…"].get_sensitive())
-            self.assertTrue(any(label.startswith("Open the latest Amplifier installer") for label in shown))
+            self.assertTrue(any(label.startswith("Update Amplifier prepares") for label in shown))
 
             # A native request made before this page opened still needs its
             # own result reconciled; observing it never submits another update.
@@ -265,15 +278,15 @@ class NativeWorkspaceTest(unittest.TestCase):
             self.assertIn("Read the original update result.", shown)
             self.assertTrue(shown["Refresh status"].get_sensitive())
             self.assertFalse(shown["Repair Amplifier…"].get_sensitive())
-            self.assertNotIn("Check for updates", shown)
-            self.assertNotIn("Update Amplifier", shown)
+            self.assertFalse(shown["Check for updates"].get_sensitive())
+            self.assertFalse(shown["Update Amplifier"].get_sensitive())
             with patch.object(self.local, "maintenance", return_value=observed) as read:
                 shown["Refresh status"].emit("clicked")
-                spin(lambda: not self.app.local_busy)
+                spin(lambda: not self.app.local_busy and self.app._local_observation is None)
                 read.assert_called_once_with("status")
             self.assertFalse(self.app.maintenance_needs_status)
-            self.assertNotIn("Refresh status", controls(work))
-            self.assertNotIn("Service: 99.0", controls(work))
+            self.assertIn("Refresh status", controls(work))
+            self.assertIn("Service: 99.0", controls(work))
             self.assertIs(work.view, view)
             self.assertEqual(work.connection, connection)
             self.assertEqual(js(view, "fixtureDocument"), document)
@@ -282,7 +295,7 @@ class NativeWorkspaceTest(unittest.TestCase):
             self.app.local_ready = False
             work.show_offline_settings("updates")
             shown = controls(work)
-            self.assertIn("Amplifier service on this computer", shown)
+            self.assertIn("Amplifier on this Ubuntu computer", shown)
             self.assertIn("Service: 99.0", shown)
             self.assertTrue(shown["Refresh status"].get_sensitive())
             self.assertFalse(shown["Check for updates"].get_sensitive())
@@ -298,7 +311,8 @@ class NativeWorkspaceTest(unittest.TestCase):
             remote.present_settings({"group": "updates"})
             shown = controls(remote)
             self.assertIn("Other computer has its own settings", remote.settings_scope.get_text())
-            self.assertIn("Amplifier service on this computer", shown)
+            self.assertIn("Amplifier on this Ubuntu computer", shown)
+            self.assertFalse(self.app.local_maintenance(remote.connection))
             for label in ("Refresh status", "Check for updates", "Update Amplifier", "Repair Amplifier…"):
                 self.assertTrue(shown[label].get_sensitive())
 
@@ -371,9 +385,9 @@ class NativeWorkspaceTest(unittest.TestCase):
         current = work.header.state["revision"]
         native_effects = [call for call in self.local.method_calls
                           if call[0] in {"start", "stop", "restart", "maintenance"}]
-        js(other_view, "amplifierWindow.postMessage({version:2,type:'layout',revision:" + str(current) + ","
+        js(other_view, "amplifierWindow.postMessage({version:amplifierWindow.version,type:'layout',revision:" + str(current) + ","
            "viewport:{width:innerWidth,height:innerHeight},dragRegions:[],background:null,settings:{group:'privacy'}});true")
-        js(work.view, "amplifierWindow.postMessage({version:2,type:'layout',revision:0,"
+        js(work.view, "amplifierWindow.postMessage({version:amplifierWindow.version,type:'layout',revision:0,"
            "viewport:{width:innerWidth,height:innerHeight},dragRegions:[],background:null,settings:{group:'privacy'}});true")
         self.assertEqual(work.mounted_settings, {"group": "updates"})
         self.assertEqual(work.header.state["revision"], current)
@@ -391,7 +405,7 @@ class NativeWorkspaceTest(unittest.TestCase):
         # response, then prove ordinary valid presentation can recover.
         js(work.view, "removeEventListener('amplifier-window-changed',settingsLayout);"
                       "removeEventListener('resize',settingsLayout);true")
-        js(work.view, "amplifierWindow.postMessage({version:2,type:'layout',revision:amplifierWindow.getState().revision,"
+        js(work.view, "amplifierWindow.postMessage({version:amplifierWindow.getState().version,type:'layout',revision:amplifierWindow.getState().revision,"
            "viewport:{width:innerWidth,height:innerHeight},dragRegions:[],background:null,settings:{group:'privacy',command:'stop'}});true")
         spin(lambda: not work.header.integrated and work.mounted_settings is None)
         self.assertEqual([call for call in self.local.method_calls
@@ -509,7 +523,7 @@ class NativeWorkspaceTest(unittest.TestCase):
         spin(lambda: first.header.title.get_popover() is not None)
         first.header.title.get_popover().popdown()
         js(first.view, """window.layout = () => {const s=amplifierWindow.getState();
-          amplifierWindow.postMessage({version:2,type:'layout',revision:s.revision,
+          amplifierWindow.postMessage({version:s.version,type:'layout',revision:s.revision,
             viewport:{width:innerWidth,height:innerHeight},dragRegions:s.rect?[s.rect]:[],background:'#102030',settings:null});};
           addEventListener('amplifier-window-changed',layout);layout();true""")
         spin(lambda: first.header.integrated)
@@ -546,7 +560,7 @@ class NativeWorkspaceTest(unittest.TestCase):
         spin(lambda: first.header.integrated)
         # Stale documents/geometry cannot open a menu or alter the current state.
         revision = first.header.state['revision']
-        js(first.view, "amplifierWindow.postMessage({version:2,type:'computers',revision:0,anchor:{x:0,y:0,width:20,height:20}});true")
+        js(first.view, "amplifierWindow.postMessage({version:amplifierWindow.getState().version,type:'computers',revision:0,anchor:{x:0,y:0,width:20,height:20}});true")
         self.assertIsNone(first.header.popover)
         self.assertEqual(first.header.state['revision'], revision)
         # Invalid current geometry returns to fallback. Stop the fixture's
@@ -554,7 +568,7 @@ class NativeWorkspaceTest(unittest.TestCase):
         js(first.view, "removeEventListener('amplifier-window-changed',layout);"
            "window.invalidated=false;addEventListener('amplifier-window-changed',()=>{"
            "if(amplifierWindow.getState()===null)invalidated=true;});"
-           "amplifierWindow.postMessage({version:2,type:'layout',revision:amplifierWindow.getState().revision});true")
+           "amplifierWindow.postMessage({version:amplifierWindow.getState().version,type:'layout',revision:amplifierWindow.getState().revision});true")
         spin(lambda: not first.header.integrated)
         spin(lambda: js(first.view, 'invalidated'))
         self.assertTrue(first.header.fallback.get_visible())

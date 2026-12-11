@@ -13,10 +13,13 @@ a general JavaScript command bridge, copy browser cookies, weaken TLS, or replac
 operations with process or systemctl commands.
 
 The narrow shared window-presentation adapter is allowed: header geometry,
-opening the native computer menu, and version-2 visible Settings-group reports.
+opening the native computer menu, and version-3 visible Settings-group/local-maintenance reports.
 Its isolated main-frame boundary must not expose credentials, service operations
 or the saved connection list. Native Settings uses the separate fixed URL-only
 LaunchQueue path into the current retained document. Local controls stay native.
+App-only maintenance uses the existing fixed `amplifierViewLifecycle` restart
+handshake and opaque per-view identities. Keep draft/editor recovery in the web
+client and package replacement in the installed host's original Update owner.
 
 Keep computer/account/session identity attached to each window, permission,
 download and callback. Reopening must preserve drafts. Uncertain service results

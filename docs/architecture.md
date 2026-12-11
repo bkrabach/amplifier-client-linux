@@ -95,7 +95,7 @@ consumer, binds a document token and monotonic revision, and drops accepted or
 retired deliveries rather than replaying them on reconnect. No reload, second
 Settings document or computer change is used to open Settings.
 
-The version-2 layout reports the actual visible Settings group. Its closed
+The version-3 layout reports the actual visible Settings group. Its closed
 `null`/`{group}` shape carries no values or commands. The current window places
 native preferences beside that group, or below it at narrow widths, with explicit
 Ubuntu/connected-computer scope. Hidden Settings removes those controls. A failed
@@ -105,7 +105,7 @@ invented for that offline surface. The existing startup, connection, setup and
 service owners alone execute native actions after the person's gesture.
 While the native panel is visible, the existing full-window titlebar keeps window
 controls at the window edge. The retained document still reports its Settings
-group through version 2 with no draggable header rectangle; closing Settings
+group through version 3 with no draggable header rectangle; closing Settings
 restores the integrated header without resetting the document. The offline action
 says **Start Amplifier** only for an observed stopped local service; all other
 connections retain **Reconnect** and the same identity and busy guards.
@@ -123,8 +123,47 @@ checking an uncertain repair. This also works when the old launcher is damaged;
 there is no try-another-command fallback. Unknown or unavailable status never
 enables Start/Stop on an assumption. Repair is always an explicit action.
 
-APT owns the desktop app and WebKit updates; this UI does not claim either is
-current. The `.deb` declares Python, GI, GTK4, WebKit6 and AppArmor dependencies;
+The version-3 `localMaintenance` presentation flag is true only for the exact
+managed local registration and its currently observed root, launcher, data,
+origin and certificate binding. That page suppresses its duplicate service-only
+Check/Update controls; channel, automatic policy, details and restart decisions
+retain their existing web owners. Remote or unverified registrations report
+false. The presentation adapter carries no maintenance command.
+
+Native Update submits one generated request ID to the existing installed owner.
+Its original `nativeUpdate` receipt selects the desktop stage after the matching
+host settles. Only that same explicit foreground request can automatically
+prepare an app-only reopen while its originating window and local registration
+remain unchanged; switching focus does not withdraw the request. Readiness first
+found without that explicit Update, including a background app or a later launch,
+offers **Reopen to finish update**; it never silently requests elevation.
+The installed owner's fixed `update --finish-native` command accepts only the
+original operation and native parent PID/start ticks. Its ready/commit pipe
+handshake, normal Ubuntu package approval and actual installed-file checks own
+replacement and completion. The GTK client receives no arbitrary package path,
+executes no package manager itself and never repurposes the certificate helper.
+Cancelled or uncertain package operations retain the original result; observation
+does not replay installation or claim completion from a child exit alone.
+
+Each retained page receives the existing shared client's opaque `amplifierView`
+identity before loading. All pages must confirm their fixed
+`amplifierViewLifecycle.prepareRestart` receipt while native input is held.
+Navigation, a refused/late receipt or changed registration keeps the app open and
+releases every participant. The client owns draft/editor/reading-position
+recovery; native never copies content, URLs, cookies or credentials. Its existing
+private connection registry retains only the view IDs, registration-binding
+hashes and window layout for a maintenance reopen. Reopen uses those same views
+without service Start or normal Quit/Stop. No-window maintenance stays in the
+background. Actual two-process recovery and package replacement need installed
+qualification; source checks do not establish either outcome.
+
+APT owns the desktop package and WebKit updates. The combined release selects
+the exact desktop `.deb`; its installed root-owned `identity.json` records native
+source/version and the shipped file inventory. The package producer refuses a
+source stamp whose committed inputs differ from the files being packaged.
+Only explicit native Setup binds that app to a per-user installation. A global
+desktop package does not give an unrelated headless host native-update authority.
+The `.deb` declares Python, GI, GTK4, WebKit6 and AppArmor dependencies;
 it does not contain those operating-system packages. Offline use needs a
 qualified Ubuntu dependency baseline or separately supplied OS packages. Managed
 devices use their normal Ubuntu package policy, not a PyPI fallback.
