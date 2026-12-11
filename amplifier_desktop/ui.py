@@ -1266,21 +1266,30 @@ class Amplifier(Gtk.Application):
         manage.connect("clicked", lambda *_: window.open_settings("computers"))
         privacy.append(manage)
         updates = window.settings_pages["updates"]
-        updates.append(Gtk.Label(label="Amplifier service on this computer", xalign=0))
-        updates.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
+        # The mounted local page owns service updates; native recovery stays here.
+        web_local_updates = (window.connection is not None and window.connection.local
+                             and not window.offline_settings
+                             and window.mounted_settings == {"group": "updates"})
+        if not web_local_updates:
+            updates.append(Gtk.Label(label="Amplifier service on this computer", xalign=0))
+            updates.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
         if self.local.issue:
             updates.append(Gtk.Label(label=self.local.issue, wrap=True, xalign=0))
         updates.append(Gtk.Label(label="Open the latest Amplifier installer to update this desktop app. Amplifier updates its service and tools here.", wrap=True, xalign=0))
         if self.setup_message:
             updates.append(Gtk.Label(label=self.setup_message, wrap=True, xalign=0))
-        if self.maintenance_message:
+        if self.maintenance_message and (not web_local_updates or self.maintenance_needs_status):
             updates.append(Gtk.Label(label=self.maintenance_message, wrap=True, xalign=0, selectable=True))
-        observed = (self.maintenance_result or {}).get("maintenance", {})
+        observed = {} if web_local_updates else (self.maintenance_result or {}).get("maintenance", {})
         for part in observed.get("parts", []):
             if isinstance(part, dict):
                 updates.append(Gtk.Label(label=f"{part.get('name') or part.get('id')}: {part.get('version') or part.get('current') or 'Not observed'}", wrap=True, xalign=0))
         for label, action in [("Refresh status", "status"), ("Check for updates", "check"),
                               ("Update Amplifier", "update"), ("Repair Amplifier…", "repair")]:
+            if web_local_updates and action in {"check", "update"}:
+                continue
+            if web_local_updates and action == "status" and not self.maintenance_needs_status:
+                continue
             enabled = available and self.local_managed and not self.local_busy and not self.setup_busy
             if action in {"check", "update"}:
                 enabled = enabled and self.local_ready

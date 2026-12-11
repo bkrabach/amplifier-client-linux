@@ -224,6 +224,84 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertEqual([call for call in self.local.method_calls
                           if call[0] in {"start", "stop", "restart", "maintenance"}], effects)
 
+    def test_local_web_updates_has_one_service_entry_and_keeps_native_recovery(self):
+        observed = {"ok": True, "service": "running", "maintenance": {
+            "updates": {"currentStatus": {"title": "Current"}},
+            "parts": [{"name": "Service", "version": "99.0"}]}}
+
+        def controls(window):
+            children, child = {}, window.settings_pages["updates"].get_first_child()
+            while child:
+                if hasattr(child, "get_label"):
+                    children[child.get_label()] = child
+                child = child.get_next_sibling()
+            return children
+
+        with patch.object(self.local, "available", return_value=True), \
+                patch.object(self.app.setup, "available", return_value=True), \
+                patch.multiple(self.app, local_managed=True, local_ready=True,
+                               local_status="Running on this computer", maintenance_result=observed,
+                               maintenance_message="Current", maintenance_needs_status=False):
+            work = self.window()
+            self.settings_page(work)
+            view, connection = work.view, work.connection
+            js(view, "draft.value='keep during maintenance';true")
+            document = js(view, "fixtureDocument")
+            work.open_settings("updates")
+            spin(lambda: work.mounted_settings == {"group": "updates"})
+            shown = controls(work)
+            for duplicate in ("Check for updates", "Update Amplifier", "Refresh status",
+                              "Running on this computer", "Service: 99.0", "Current"):
+                self.assertNotIn(duplicate, shown)
+            self.assertTrue(shown["Repair Amplifier…"].get_sensitive())
+            self.assertTrue(any(label.startswith("Open the latest Amplifier installer") for label in shown))
+
+            # A native request made before this page opened still needs its
+            # own result reconciled; observing it never submits another update.
+            self.app.maintenance_needs_status = True
+            self.app.maintenance_message = "Read the original update result."
+            work.show_settings_group("updates")
+            shown = controls(work)
+            self.assertIn("Read the original update result.", shown)
+            self.assertTrue(shown["Refresh status"].get_sensitive())
+            self.assertFalse(shown["Repair Amplifier…"].get_sensitive())
+            self.assertNotIn("Check for updates", shown)
+            self.assertNotIn("Update Amplifier", shown)
+            with patch.object(self.local, "maintenance", return_value=observed) as read:
+                shown["Refresh status"].emit("clicked")
+                spin(lambda: not self.app.local_busy)
+                read.assert_called_once_with("status")
+            self.assertFalse(self.app.maintenance_needs_status)
+            self.assertNotIn("Refresh status", controls(work))
+            self.assertNotIn("Service: 99.0", controls(work))
+            self.assertIs(work.view, view)
+            self.assertEqual(work.connection, connection)
+            self.assertEqual(js(view, "fixtureDocument"), document)
+            self.assertEqual(js(view, "draft.value"), "keep during maintenance")
+
+            self.app.local_ready = False
+            work.show_offline_settings("updates")
+            shown = controls(work)
+            self.assertIn("Amplifier service on this computer", shown)
+            self.assertIn("Service: 99.0", shown)
+            self.assertTrue(shown["Refresh status"].get_sensitive())
+            self.assertFalse(shown["Check for updates"].get_sensitive())
+            self.assertFalse(shown["Update Amplifier"].get_sensitive())
+            self.assertTrue(shown["Repair Amplifier…"].get_sensitive())
+
+            # A remote page's host controls do not represent this local service.
+            # Present its native scope without contacting a remote computer.
+            self.app.local_ready = True
+            remote = Workspace(self.app, Connection.create("Other computer", "https://remote.invalid"))
+            self.app.workspaces.append(remote)
+            self.windows.append(remote)
+            remote.present_settings({"group": "updates"})
+            shown = controls(remote)
+            self.assertIn("Other computer has its own settings", remote.settings_scope.get_text())
+            self.assertIn("Amplifier service on this computer", shown)
+            for label in ("Refresh status", "Check for updates", "Update Amplifier", "Repair Amplifier…"):
+                self.assertTrue(shown[label].get_sensitive())
+
     def test_settings_stays_in_current_document_and_preserves_drafts_and_registration(self):
         work = self.window()
         self.settings_page(work)
