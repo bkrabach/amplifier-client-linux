@@ -1264,10 +1264,13 @@ class Amplifier(Gtk.Application):
         active = self.get_active_window()
         ordered = [w for w in self.workspaces if w is not active] + ([active] if active in self.workspaces else [])
         for window in ordered:
+            # GTK updates this on user resize and preserves the normal size
+            # while maximized. Widget allocation excludes CSD borders.
+            width, height = window.get_default_size()
             windows.append({"pages": [{"registration": p.connection.id, "viewId": p.view_id,
                                        "binding": maintenance.binding(p.connection)} for p in window.pages.values()],
                 "active": window.active.connection.id if window.active else None,
-                "width": max(1, window.get_width()), "height": max(1, window.get_height()),
+                "width": max(1, width), "height": max(1, height),
                 "maximized": window.is_maximized(), "fullscreen": window.is_fullscreen(),
                 "settings": window.settings_group if window.offline_settings else None})
         return maintenance.checkpoint({"operation": request.operation, "requestSha256": request.digest,
