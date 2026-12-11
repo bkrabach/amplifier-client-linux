@@ -194,6 +194,36 @@ class NativeWorkspaceTest(unittest.TestCase):
         """)
         spin(lambda: window.header.integrated)
 
+    def test_settings_without_client_presentation_uses_native_panel_and_keeps_document(self):
+        work = self.window()
+        self.assertTrue(work.active.header_bound)  # Same-origin commit is not client readiness.
+        self.assertFalse(work.header.integrated)
+        self.assertIsNone(work.mounted_settings)
+        view, connection = work.view, work.connection
+        windows = tuple(self.app.workspaces)
+        js(view, "window.documentWitness=crypto.randomUUID();draft.value='keep on reconnect';true")
+        document = js(view, "documentWitness")
+        effects = [call for call in self.local.method_calls
+                   if call[0] in {"start", "stop", "restart", "maintenance"}]
+        with patch.object(view, "load_uri") as load:
+            work.open_settings("computers")
+            self.assertTrue(work.offline_settings)
+            self.assertTrue(work.settings_panel.get_visible())
+            self.assertEqual(work.settings_group, "computers")
+            self.assertIsNone(work.active.pending_settings)
+            self.assertIs(work.view, view)
+            self.assertEqual(work.connection, connection)
+            self.assertEqual(tuple(self.app.workspaces), windows)
+            self.assertEqual(js(view, "documentWitness"), document)
+            self.assertEqual(js(view, "draft.value"), "keep on reconnect")
+            work.hide_offline_settings()
+            self.assertFalse(work.offline_settings)
+            self.assertIs(work.view, view)
+            self.assertEqual(js(view, "draft.value"), "keep on reconnect")
+            load.assert_not_called()
+        self.assertEqual([call for call in self.local.method_calls
+                          if call[0] in {"start", "stop", "restart", "maintenance"}], effects)
+
     def test_settings_stays_in_current_document_and_preserves_drafts_and_registration(self):
         work = self.window()
         self.settings_page(work)
