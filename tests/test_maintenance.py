@@ -28,11 +28,13 @@ class MaintenanceTest(unittest.TestCase):
     def test_only_current_confirmed_original_is_offered(self):
         update = {"operation": self.request.operation, "requestSha256": self.request.digest,
                   "status": "native-ready", "readyToExit": True}
-        result = {"ok": True, "maintenance": {"updates": {"nativeUpdate": update}}}
+        result = {"ok": True, "maintenance": {"updates": {"phase": "checked"}, "nativeUpdate": update}}
         self.assertEqual(Request.observed(result), self.request)
+        # The public CLI projects nativeUpdate beside updates, not inside its page state.
+        self.assertIsNone(Request.observed({"ok": True, "maintenance": {"updates": {"nativeUpdate": update}}}))
         for value in ("preparing", "unknown", "cancelled", "installed"):
             other = copy.deepcopy(result)
-            other["maintenance"]["updates"]["nativeUpdate"]["status"] = value
+            other["maintenance"]["nativeUpdate"]["status"] = value
             self.assertIsNone(Request.observed(other))
         self.assertIsNone(Request.observed({**result, "ok": False}))
         with self.assertRaises(ValueError):
