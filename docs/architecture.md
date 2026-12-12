@@ -95,18 +95,16 @@ consumer, binds a document token and monotonic revision, and drops accepted or
 retired deliveries rather than replaying them on reconnect. No reload, second
 Settings document or computer change is used to open Settings.
 
-The version-3 layout reports the actual visible Settings group. Its closed
-`null`/`{group}` shape carries no values or commands. The current window places
-native preferences beside that group, or below it at narrow widths, with explicit
-Ubuntu/connected-computer scope. Hidden Settings removes those controls. A failed
-or stopped host keeps the document and drafts while the same window shows native
-groups and explicit Start, Reconnect and Repair. No saved computer needs to be
-invented for that offline surface. The existing startup, connection, setup and
-service owners alone execute native actions after the person's gesture.
-While the native panel is visible, the existing full-window titlebar keeps window
-controls at the window edge. The retained document still reports its Settings
-group through version 3 with no draggable header rectangle; closing Settings
-restores the integrated header without resetting the document. The offline action
+The version-3 layout reports the visible Settings group without commands.
+The separate amplifierSettings v1 adapter supplies bounded values to the shared
+forms. A top-frame isolated WebKit script binds each committed document.
+Only the active saved workspace at its root and the bundled offline page can
+read. Mutations require a trusted interaction, a current revision and exact
+registration. Only the verified local installation or bundled page may manage
+this computer. No URLs, credentials or general commands cross this interface.
+The package includes the three native-settings files from the pinned shared client build.
+When the host is unavailable the original document stays alive behind this local
+entry. Back restores that document without reloading it. The offline action
 says **Start Amplifier** only for an observed stopped local service; all other
 connections retain **Reconnect** and the same identity and busy guards.
 

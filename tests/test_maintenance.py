@@ -203,7 +203,7 @@ class PackageIdentityTest(unittest.TestCase):
     def test_source_stamp_requires_exact_committed_inputs_and_inventories_fixed_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            originals = {"pyproject.toml": b"version=0", "packaging/postinst": b"post",
+            originals = {"scripts/package.py": b"package", "pyproject.toml": b"version=0", "packaging/postinst": b"post",
                          "packaging/prerm": b"pre", "packaging/amplifier-desktop": b"launch"}
             for name, content in originals.items():
                 path = root / name

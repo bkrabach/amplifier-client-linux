@@ -32,7 +32,7 @@ package alone does not contain that service installer.
   selected computer's settings, without replacing an unfinished chat or edit.
 - The tray offers Open, Settings and local service controls. The same controls
   remain available in Settings when the desktop does not provide a tray.
-- **Keep Amplifier available at sign-in** starts the native app quietly.
+- **Open Amplifier at sign-in** starts the native app quietly.
   Existing startup choices stay unchanged.
 - **Quit Amplifier** stops the local service this app explicitly manages, after
   confirmation. Remote computers keep running.
@@ -40,7 +40,7 @@ package alone does not contain that service installer.
   one **Check for updates** and **Update Amplifier** for this computer. Update
   prepares the service and desktop together; Ubuntu asks for administrator
   approval before replacing its package. Unfinished editors keep the app open.
-  **Reopen to finish update** continues that prepared selection when ready.
+  **Reopen to finish** continues that prepared selection when ready.
   A requested update may still be running; use **Refresh status** to follow it.
   Ubuntu manages WebKit and system dependencies separately. Actual package-update
   and app-reopen qualification remains separate from source and fixture checks.
