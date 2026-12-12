@@ -16,14 +16,28 @@ EXECUTABLES = {"usr/bin/amplifier-desktop",
 IDENTITY = "usr/lib/amplifier-desktop/identity.json"
 
 
+SETTINGS = {
+    "native-settings.html": "b8dde4a6e4e63d6365847e080c18794e9986ab6a7f69541b740e7b34aa4063a0",
+    "assets/native-settings/native-settings.css": "456df98df413d99f72e0c6848f9debb7fa08894184b4188599eafd52b2af4d9c",
+    "assets/native-settings/native-settings.js": "04773b26dfe397efa3f2de17f2ce03f09a05dc975b85ac5374b6bcdee5263627",
+}
+
+
 def identity(source, files, version, revision=None):
     """Bind installed native files to their exact original authoring revision."""
     revision = revision or subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise ValueError("Choose the exact native source revision")
-    originals = {original for original, _ in files}
-    originals.update(source / name for name in ("pyproject.toml", "packaging/postinst", "packaging/prerm"))
+    originals = set()
+    for original, target in files:
+        name = target.as_posix().removeprefix("usr/lib/amplifier-desktop/")
+        if name in SETTINGS:
+            if not original.is_file() or hashlib.sha256(original.read_bytes()).hexdigest() != SETTINGS[name]:
+                raise ValueError("Build the selected Settings client as described in CONTRIBUTING.md")
+        else:
+            originals.add(original)
+    originals.update(source / name for name in ("pyproject.toml", "packaging/postinst", "packaging/prerm", "scripts/package.py"))
     for original in originals:
         expected = subprocess.check_output(
             ["git", "show", revision + ":" + original.relative_to(source).as_posix()], cwd=source)
@@ -62,6 +76,8 @@ def build(destination: Path, *, revision=None):
                   (source / "assets/LICENSE", Path("usr/share/doc/amplifier-desktop/branding-license")),
                   (source / "assets/origin.json", Path("usr/share/doc/amplifier-desktop/branding-origin.json")),
                   (source / "packaging/amplifier-desktop.apparmor", Path("etc/apparmor.d/amplifier-desktop"))]
+        files += [(source / "output/web-client/dist" / name, Path("usr/lib/amplifier-desktop") / name)
+                  for name in SETTINGS]
         native, native_raw = identity(source, files, version, revision)
         for original, target in files:
             target = root / target

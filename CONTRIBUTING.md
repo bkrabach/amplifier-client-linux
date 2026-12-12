@@ -3,6 +3,9 @@
 The app uses Ubuntu 24.04's Python, GTK4 and WebKit6; there are no pip dependencies.
 
 ```sh
+# At build time only, reuse the exact client dist or build with Node 22.
+git clone https://github.com/microsoft/amplifier-client-web output/web-client
+(cd output/web-client && git checkout ce2cbe54b2c0b25f6686e4f63697e75e648fef82 && npm ci && npm run prepare:inputs && npm run build)
 sudo apt install python3-gi python3-cryptography gir1.2-gtk-4.0 gir1.2-webkit-6.0
 python3 -m amplifier_desktop
 ```

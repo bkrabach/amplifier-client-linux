@@ -232,12 +232,9 @@ class NativeWorkspaceTest(unittest.TestCase):
             "parts": [{"name": "Service", "version": "99.0"}]}}
 
         def controls(window):
-            children, child = {}, window.settings_pages["updates"].get_first_child()
-            while child:
-                if hasattr(child, "get_label"):
-                    children[child.get_label()] = child
-                child = child.get_next_sibling()
-            return children
+            js(window.view, "window.readState=null; amplifierSettings.read().then(s=>window.readState=s);true")
+            spin(lambda: js(window.view, "!!window.readState"))
+            return js(window.view, "readState")
 
         root = self.root / "bound-native-maintenance"
         binding = {"root": str(root), "launcher": str(root / "bin/amplifier"), "home": str(root / "app"),
@@ -264,30 +261,35 @@ class NativeWorkspaceTest(unittest.TestCase):
             shown = controls(work)
             self.assertEqual(js(view, "amplifierWindow.getState().version"), 3)
             self.assertTrue(js(view, "amplifierWindow.getState().localMaintenance"))
-            for label in ("Check for updates", "Update Amplifier", "Refresh status",
-                          "Running on this computer", "Service: 99.0", "Current"):
-                self.assertIn(label, shown)
-            self.assertTrue(shown["Repair Amplifier…"].get_sensitive())
-            self.assertTrue(any(label.startswith("Update Amplifier prepares") for label in shown))
-
-            # A native request made before this page opened still needs its
-            # own result reconciled; observing it never submits another update.
+            self.assertTrue(shown["updates"]["canCheck"])
+            self.assertTrue(shown["updates"]["canUpdate"])
+            self.assertTrue(shown["localService"]["canRepair"])
+            self.assertIn("Service: 99.0", shown["updates"]["summary"])
+            self.assertNotIn(str(root), json.dumps(shown))
+            self.assertFalse(work.settings_panel.get_visible())
             self.app.maintenance_needs_status = True
             self.app.maintenance_message = "Read the original update result."
-            work.show_settings_group("updates")
+            adapter = work.active.settings
+            with self.assertRaises(ValueError):
+                adapter.perform("update-install", {"revision": shown["revision"]})
             shown = controls(work)
-            self.assertIn("Read the original update result.", shown)
-            self.assertTrue(shown["Refresh status"].get_sensitive())
-            self.assertFalse(shown["Repair Amplifier…"].get_sensitive())
-            self.assertFalse(shown["Check for updates"].get_sensitive())
-            self.assertFalse(shown["Update Amplifier"].get_sensitive())
+            self.assertTrue(shown["updates"]["canRefresh"])
+            self.assertFalse(shown["updates"]["canCheck"])
+            self.assertFalse(shown["updates"]["canUpdate"])
+            self.assertFalse(shown["localService"]["canRepair"])
+            self.assertIn("Read the original", shown["updates"]["summary"])
             with patch.object(self.local, "maintenance", return_value=observed) as read:
-                shown["Refresh status"].emit("clicked")
+                # Neither a script click nor an arbitrary command can start an operation.
+                js(view, "amplifierSettings.perform('update-check',{revision:readState.revision}).catch(()=>window.denied=true);true")
+                spin(lambda: js(view, "!!window.denied"))
+                read.assert_not_called()
+                with self.assertRaises(ValueError):
+                    adapter.perform("update-check", {"revision": shown["revision"], "command": "stop"})
+                adapter.perform("update-check", {"revision": shown["revision"]})
                 spin(lambda: not self.app.local_busy and self.app._local_observation is None)
                 read.assert_called_once_with("status")
             self.assertFalse(self.app.maintenance_needs_status)
-            self.assertIn("Refresh status", controls(work))
-            self.assertIn("Service: 99.0", controls(work))
+            self.assertIn("Service: 99.0", controls(work)["updates"]["summary"])
             self.assertIs(work.view, view)
             self.assertEqual(work.connection, connection)
             self.assertEqual(js(view, "fixtureDocument"), document)
@@ -295,13 +297,13 @@ class NativeWorkspaceTest(unittest.TestCase):
 
             self.app.local_ready = False
             work.show_offline_settings("updates")
-            shown = controls(work)
-            self.assertIn("Amplifier on this Ubuntu computer", shown)
-            self.assertIn("Service: 99.0", shown)
-            self.assertTrue(shown["Refresh status"].get_sensitive())
-            self.assertFalse(shown["Check for updates"].get_sensitive())
-            self.assertFalse(shown["Update Amplifier"].get_sensitive())
-            self.assertTrue(shown["Repair Amplifier…"].get_sensitive())
+            shown = work.offline.snapshot()
+            self.assertFalse(adapter.current())
+            self.assertIn("Service: 99.0", shown["updates"]["summary"])
+            self.assertTrue(shown["updates"]["canRefresh"])
+            self.assertFalse(shown["updates"]["canCheck"])
+            self.assertFalse(shown["updates"]["canUpdate"])
+            self.assertTrue(shown["localService"]["canRepair"])
 
             # A remote page's host controls do not represent this local service.
             # Present its native scope without contacting a remote computer.
@@ -310,12 +312,12 @@ class NativeWorkspaceTest(unittest.TestCase):
             self.app.workspaces.append(remote)
             self.windows.append(remote)
             remote.present_settings({"group": "updates"})
-            shown = controls(remote)
-            self.assertIn("Other computer has its own settings", remote.settings_scope.get_text())
-            self.assertIn("Amplifier on this Ubuntu computer", shown)
-            self.assertFalse(self.app.local_maintenance(remote.connection))
-            for label in ("Refresh status", "Check for updates", "Update Amplifier", "Repair Amplifier…"):
-                self.assertTrue(shown[label].get_sensitive())
+            adapter = remote.active.settings
+            shown = adapter.snapshot()
+            self.assertFalse(shown["connectedHost"]["isLocal"])
+            self.assertFalse(shown["updates"]["canUpdate"])
+            with self.assertRaises(ValueError):
+                adapter.perform("update-install", {"revision": shown["revision"]})
 
     def test_settings_stays_in_current_document_and_preserves_drafts_and_registration(self):
         work = self.window()
@@ -333,23 +335,12 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertEqual(work.connection, original_connection)
         self.assertEqual(js(work.view, "fixtureDocument"), document)
         self.assertEqual(js(work.view, "draft.value"), "unsent work")
-        self.assertTrue(work.settings_panel.get_visible())
+        self.assertFalse(work.settings_panel.get_visible())
         self.assertFalse(work.offline_settings)
         self.assertEqual(work.settings_group, "ai")
-        spin(lambda: work.header.state is not None and not work.header.state["visible"])
-        self.assertFalse(work.header.integrated)
-        self.assertTrue(work.header.titlebar.get_visible())
-        self.assertIsNone(work.header.state["rect"])
-        self.assertTrue(all(not control.get_visible() for control in work.header.controls))
-        # GTK's CSD padding is outside the HeaderBar. Its actual bounds must
-        # span both content owners, rather than end at the narrowed WebView.
-        header_valid, header_bounds = work.header.titlebar.compute_bounds(work)
-        panel_valid, panel_bounds = work.settings_panel.compute_bounds(work)
-        view_valid, view_bounds = work.view.compute_bounds(work)
-        self.assertTrue(header_valid and panel_valid and view_valid)
-        self.assertLessEqual(header_bounds.get_x(), view_bounds.get_x())
-        self.assertGreaterEqual(header_bounds.get_x() + header_bounds.get_width(),
-                                panel_bounds.get_x() + panel_bounds.get_width())
+        spin(lambda: work.header.integrated and work.header.state["visible"])
+        self.assertFalse(work.header.titlebar.get_visible())
+        self.assertTrue(all(control.get_visible() for control in work.header.controls))
         # The actual visible page, not a requested native destination, chooses
         # which local controls accompany a retained dirty editor.
         js(work.view, "window.editorDraft='unfinished AI edit';settingsGroup='privacy';settingsLayout();true")
@@ -416,8 +407,8 @@ class NativeWorkspaceTest(unittest.TestCase):
                       "addEventListener('resize',settingsLayout);settingsLayout();true")
         work.header.queue_geometry()
         spin(lambda: work.mounted_settings == {"group": "updates"}
-             and work.header.state is not None and not work.header.state["visible"])
-        self.assertFalse(work.header.integrated)
+             and work.header.state is not None and work.header.state["visible"])
+        self.assertTrue(work.header.integrated)
         self.assertEqual(js(work.view, "fixtureDocument"), document)
 
     def test_open_current_ready_unloaded_computer_loads_once(self):
@@ -462,9 +453,7 @@ class NativeWorkspaceTest(unittest.TestCase):
             for group in ["general", "ai", "computers", "appearance", "updates", "privacy"]:
                 work.show_offline_settings(group)
                 self.assertEqual(work.settings_group, group)
-                self.assertIn(group, work.settings_pages)
                 self.assertEqual(work.reconnect.get_label(), "Start Amplifier")
-                self.assertIn("Preferences for this Ubuntu app are available here", work.settings_scope.get_text())
             self.app.local_state = "unknown"
             work.refresh_settings()
             self.assertEqual(work.reconnect.get_label(), "Reconnect")

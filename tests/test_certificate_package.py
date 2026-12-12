@@ -11,7 +11,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from scripts.check_package import check
-from scripts.package import build
+from scripts.package import SETTINGS, build
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -33,6 +33,10 @@ class CertificatePackageTest(unittest.TestCase):
         raw = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", str(self.package)])
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
             files = {member.name.removeprefix("./"): member for member in archive if member.isfile()}
+            for relative in SETTINGS:
+                member = files["usr/lib/amplifier-desktop/" + relative]
+                self.assertEqual(archive.extractfile(member).read(),
+                                 (SOURCE / "output/web-client/dist" / relative).read_bytes())
             for name, original, mode in (
                 (HELPER, "packaging/amplifier-certificate-setup", 0o755),
                 (POLICY, "packaging/com.microsoft.amplifier.certificate-setup.policy", 0o644),

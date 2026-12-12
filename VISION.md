@@ -39,10 +39,10 @@ repo; [implementation status](docs/validation.md) does not redefine them.
    the other's files. Headless and WSL service installations require no Linux desktop shell.
 8. Settings stays in the current app window and remains usable when no service is available. Its
    six groups are General, AI & tools, Computers, Appearance & notifications,
-   Updates & repair, and Privacy & data. Native preferences stay native; host
+   Updates & repair, and Privacy & data. The same Settings forms render Ubuntu preferences and host controls; host
    editors keep their existing document, computer, sign-in and unfinished work.
-   Local controls accompany the visible Settings group; no second Settings
-   window or web document is created. Unknown
+   No second panel or window is created. Without a service the app shows
+   bundled Settings, keeping the original workspace and drafts alive. Unknown
    service or update status is not described as stopped, complete or current.
 
 The source implements the workspace, verified local setup, registry, lifecycle,

@@ -19,7 +19,7 @@ from .setup import Setup
 from .startup import Startup
 from .tray import Tray
 from . import certificate_setup
-from . import maintenance
+from . import maintenance, native_settings
 from .window_header import HeaderOverlay, WindowHeader
 from . import window_presentation as wire
 
@@ -57,8 +57,7 @@ class Workspace(Gtk.ApplicationWindow):
         self.offline_settings = False
         self.mounted_settings = None
         self.settings_group = "general"
-        self.settings_pages = {}
-        self.settings_stack = Gtk.Stack(vexpand=True)
+        self.offline = None
         self.content = HeaderOverlay()
         self.layout = Gtk.Box()
         self.overlay = HeaderOverlay()
@@ -70,9 +69,6 @@ class Workspace(Gtk.ApplicationWindow):
         self.settings_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
                                       margin_start=16, margin_end=16, margin_top=12, margin_bottom=12,
                                       visible=False)
-        self.settings_scope = Gtk.Label(wrap=True, xalign=0)
-        self.settings_panel.append(Gtk.Label(label="This Ubuntu app", xalign=0))
-        self.settings_panel.append(self.settings_scope)
         self.settings_actions = Gtk.Box(spacing=8)
         self.back = Gtk.Button(label="Back to workspace")
         self.back.connect("clicked", lambda *_: self.hide_offline_settings())
@@ -81,22 +77,9 @@ class Workspace(Gtk.ApplicationWindow):
         self.settings_actions.append(self.back)
         self.settings_actions.append(self.reconnect)
         self.settings_panel.append(self.settings_actions)
-        self.settings_groups = Gtk.DropDown.new_from_strings([v[0] for v in SETTINGS_GROUPS.values()])
-        self.settings_groups.set_tooltip_text("Settings group")
-        self.settings_groups.connect("notify::selected", self._group_selected)
-        self.settings_panel.append(self.settings_groups)
-        for ident, (title, _) in SETTINGS_GROUPS.items():
-            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-            self.settings_pages[ident] = page
-            scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
-            scroll.set_child(page)
-            self.settings_stack.add_titled(scroll, ident, title)
-        self.settings_index = Gtk.Label(label="Choose a Settings group to see its preferences on this computer.", wrap=True)
-        self.settings_stack.add_named(self.settings_index, "index")
-        self.settings_panel.append(self.settings_stack)
+        self.settings_panel.set_hexpand(True)
         self.layout.append(self.settings_panel)
         self.content.set_child(self.layout)
-        self.content.changed = self.arrange_settings
         self.set_child(self.content)
         self.header = WindowHeader(self)
         if connection:
@@ -164,7 +147,7 @@ class Workspace(Gtk.ApplicationWindow):
             if self.offline_settings:
                 self.offline_settings = False
                 self.overlay.set_visible(True)
-                self.show_mounted_settings()
+                self.settings_panel.set_visible(False)
                 self.header.queue_geometry()
             return
         if self.active:
@@ -216,7 +199,7 @@ class Workspace(Gtk.ApplicationWindow):
         else:
             self.offline_settings = False
             self.overlay.set_visible(True)
-            self.show_mounted_settings()
+            self.settings_panel.set_visible(False)
             page.open_settings(group)
         self.present()
 
@@ -228,14 +211,46 @@ class Workspace(Gtk.ApplicationWindow):
         self.header.reset()
         self.overlay.set_visible(False)  # Keep the document and its drafts alive.
         self.settings_panel.set_visible(True)
-        self.show_settings_group(group)
+        self.settings_group = group
+        if self.offline is None:
+            view = WebKit.WebView(network_session=WebKit.NetworkSession.new_ephemeral(),
+                                  user_content_manager=WebKit.UserContentManager(), vexpand=True)
+            self.offline = native_settings.Settings(self, view)
+            # No browsing or new windows from the bundled entry.
+            view.connect("decide-policy", self.offline_policy)
+            view.connect("load-changed", self.offline_loaded)
+            self.settings_panel.append(view)
+            view.load_uri(native_settings.OFFLINE.as_uri() + "?settings=" + group)
+        elif not self.offline.view.is_loading():
+            self.navigate_offline()
+        self.refresh_settings()
+
+    def offline_policy(self, view, decision, kind):
+        if kind == WebKit.PolicyDecisionType.RESPONSE:
+            return False
+        if (kind == WebKit.PolicyDecisionType.NAVIGATION_ACTION and
+                decision.get_navigation_action().get_request().get_uri().split("?")[0]
+                == native_settings.OFFLINE.as_uri()):
+            return False
+        decision.ignore()
+        return True
+
+    def offline_loaded(self, view, event):
+        if event == WebKit.LoadEvent.FINISHED and self.offline_settings:
+            self.navigate_offline()
+
+    def navigate_offline(self):
+        self.offline.view.evaluate_javascript(
+            "dispatchEvent(new CustomEvent('amplifier-settings-navigate',{detail:{group:"
+            + json.dumps(self.settings_group) + "}}))", -1, None, None, None, None)
+
 
     def hide_offline_settings(self):
         if self.active is None or not self.view.get_uri():
             return
         self.offline_settings = False
         self.overlay.set_visible(True)
-        self.show_mounted_settings()
+        self.settings_panel.set_visible(False)
         self.header.queue_geometry()
 
     def reconnect_settings(self):
@@ -258,65 +273,25 @@ class Workspace(Gtk.ApplicationWindow):
         else:
             self.open_settings(self.settings_group)
 
-    def _group_selected(self, dropdown, _property):
-        if self.offline_settings:
-            self.show_settings_group(list(SETTINGS_GROUPS)[dropdown.get_selected()])
-
-    def show_settings_group(self, group):
-        self.settings_group = group
-        self.settings_stack.set_visible_child_name(group or "index")
-        self.settings_groups.set_visible(self.offline_settings)
-        if group is not None:
-            self.settings_groups.set_selected(list(SETTINGS_GROUPS).index(group))
-        self.settings_actions.set_visible(self.offline_settings)
-        self.back.set_sensitive(self.active is not None and bool(self.view.get_uri()))
-        self.reconnect.set_visible(self.active is not None)
-        self.reconnect.set_sensitive(not self.owner.local_busy and not self.owner.setup_busy)
-        name = self.connection.name if self.connection else None
-        stopped = self.connection is not None and self.connection.local and self.owner.local_state == "stopped"
-        self.reconnect.set_label("Start Amplifier" if stopped else "Reconnect")
-        self.settings_scope.set_text(
-            ("Preferences for this Ubuntu app are available here. " +
-             ("Start Amplifier to open this computer’s settings." if stopped else
-              f"Reconnect to {name} to open its settings." if name else
-              "Connect a computer to open its settings."))
-            if self.offline_settings else
-            f"Preferences here stay on this Ubuntu computer. {name} has its own settings.")
-        self.owner.populate_settings(self)
-        self.arrange_settings()
-
-    def show_mounted_settings(self):
-        if self.offline_settings:
-            return
-        self.settings_panel.set_visible(self.mounted_settings is not None)
-        if self.mounted_settings is not None:
-            self.show_settings_group(self.mounted_settings["group"])
-        self.arrange_settings()
-
     def present_settings(self, value):
-        if self.offline_settings:
-            return
-        if value != self.mounted_settings:
+        if not self.offline_settings:
             self.mounted_settings = value
-            self.show_mounted_settings()
-
-    def arrange_settings(self):
-        shown = self.settings_panel.get_visible()
-        stacked = shown and not self.offline_settings and self.content.get_width() < 960
-        self.layout.set_orientation(Gtk.Orientation.VERTICAL if stacked else Gtk.Orientation.HORIZONTAL)
-        self.settings_panel.set_hexpand(self.offline_settings or stacked)
-        self.settings_panel.set_vexpand(self.offline_settings or not stacked)
-        self.settings_panel.set_size_request(
-            340 if shown and not self.offline_settings and not stacked else -1,
-            min(300, max(180, self.content.get_height() // 3)) if stacked else -1)
-        self.header.queue_geometry()
+            if value and value["group"]:
+                self.settings_group = value["group"]
 
     def refresh_settings(self):
-        if (self.settings_panel.get_visible() and self.connection and self.connection.local
-                and not self.owner.local_ready and not self.offline_settings):
-            self.show_offline_settings(self.settings_group or "general")
-        elif self.settings_panel.get_visible():
-            self.show_settings_group(self.settings_group)
+        if self.offline_settings:
+            self.back.set_sensitive(self.active is not None and bool(self.view.get_uri()))
+            self.reconnect.set_visible(self.active is not None)
+            self.reconnect.set_sensitive(not self.owner.local_busy and not self.owner.setup_busy)
+            stopped = self.connection and self.connection.local and self.owner.local_state == "stopped"
+            self.reconnect.set_label("Start Amplifier" if stopped else "Reconnect")
+            self.offline.changed()
+        elif self.active and self.mounted_settings:
+            if self.connection.local and not self.owner.local_ready:
+                self.show_offline_settings(self.settings_group)
+            else:
+                self.active.settings.changed()
 
     def closing(self, _window):
         self.owner.cancel_native_reopen()
@@ -381,6 +356,7 @@ class WorkspacePage(Gtk.Box):
         self.view.connect("permission-request", self.permission_request)
         self.view.connect("notify::title", lambda *_: self.update_title())
         content.append(self.view)
+        self.settings = native_settings.Settings(window, self.view, self)
         window.header.attach(self)
 
     def close_requested(self, _view):
@@ -1416,130 +1392,10 @@ class Amplifier(Gtk.Application):
             window.registry_changed()
             window.refresh_settings()
 
-    def populate_settings(self, window):
-        for page in window.settings_pages.values():
-            while page.get_first_child():
-                page.remove(page.get_first_child())
-        box = window.settings_pages["computers"]
-        available = self.local.available()
-        local = Gtk.Button(label="Check setup" if self.setup_needs_attention else
-                           "Open this computer" if available else
-                           "Check installation" if self.local.issue else "Install Amplifier")
-        local.set_sensitive(not self.local_busy and not self.setup_busy)
-        local.connect("clicked", lambda *_: self.install_local(repair=self.setup_repair) if self.setup_needs_attention else self.open_local())
-        box.append(local)
-        if self.setup_message:
-            box.append(Gtk.Label(label=self.setup_message, wrap=True, xalign=0, selectable=True))
-        elif self.local_managed:
-            box.append(Gtk.Label(label=self.local_status, xalign=0))
-        general = window.settings_pages["general"]
-        general.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
-        if self.local.issue:
-            general.append(Gtk.Label(label=self.local.issue, xalign=0, wrap=True))
-        if any(item.local for item in self.registry.items.values()):
-            try:
-                enabled = self.startup.enabled()
-                startup = Gtk.CheckButton(label="Keep Amplifier available at sign-in", active=enabled is True)
-                startup.connect("toggled", self.change_startup)
-                general.append(startup)
-            except (ValueError, OSError):
-                general.append(Gtk.Label(label="Startup is managed in Ubuntu’s Startup Applications.", wrap=True, xalign=0))
-            controls = Gtk.Box(spacing=8)
-            for label, command in [("Start", "start"), ("Stop…", "stop"), ("Restart…", "restart")]:
-                state = "stopped" if command == "start" else "running"
-                control = Gtk.Button(label=label, sensitive=self.local_managed and self.local_state == state
-                                     and not self.local_busy and not self.setup_busy)
-                control.connect("clicked", lambda _button, name=command:
-                                self.open_local(present=False) if name == "start" else self.confirm_service(name))
-                controls.append(control)
-            general.append(controls)
-        if not self.registry.items:
-            box.append(Gtk.Label(label="Use Amplifier here or connect another computer.", wrap=True))
-        for connection in self.registry.items.values():
-            row = Gtk.Box(spacing=8)
-            label = Gtk.Label(label=f"{connection.name}\n{connection.origin}", xalign=0,
-                              hexpand=True, ellipsize=3)
-            row.append(label)
-            button = Gtk.Button(label="Open")
-            button.connect("clicked", lambda _b, ident=connection.id: window.open_computer(ident))
-            row.append(button)
-            default = Gtk.Button(label="Default" if self.registry.preferred == connection.id else "Make Default",
-                                 sensitive=self.registry.preferred != connection.id)
-            default.connect("clicked", lambda _b, ident=connection.id: self.make_default(ident))
-            row.append(default)
-            rename = Gtk.Button(icon_name="document-edit-symbolic", tooltip_text="Rename computer")
-            rename.connect("clicked", lambda _b, ident=connection.id: self.rename_computer(ident))
-            row.append(rename)
-            forget = Gtk.Button(icon_name="edit-delete-symbolic", tooltip_text="Forget computer")
-            forget.connect("clicked", lambda _b, ident=connection.id: self.forget_computer(ident))
-            row.append(forget)
-            box.append(row)
-            if available and connection.local and connection.origin.startswith("https://"):
-                certificate = Gtk.Button(label="Set up secure connection…",
-                                         sensitive=not self.local_busy and not self.setup_busy and not self.certificate_busy)
-                certificate.connect("clicked", lambda *_: self.open_certificate_setup())
-                box.append(certificate)
-        add = Gtk.Button(label="Add computer")
-        add.connect("clicked", lambda *_: self.add_computer())
-        box.append(add)
-        quit_button = Gtk.Button(label="Quit Amplifier…")
-        quit_button.connect("clicked", lambda *_: self.request_quit())
-        box.append(quit_button)
-        appearance = window.settings_pages["appearance"]
-        appearance.append(Gtk.Label(label="Native controls follow Ubuntu’s appearance. Web workspace appearance belongs to the selected computer.", wrap=True, xalign=0))
-        window.settings_pages["ai"].append(Gtk.Label(label="AI connections and tools belong to the selected computer. No provider credentials are stored by this desktop app.", wrap=True, xalign=0))
-        privacy = window.settings_pages["privacy"]
-        privacy.append(Gtk.Label(label="Close a computer’s windows before forgetting it. Forget removes this app’s saved sign-in. It does not delete that computer’s chats or stop its work.", wrap=True, xalign=0))
-        manage = Gtk.Button(label="Manage saved computers")
-        manage.connect("clicked", lambda *_: window.open_settings("computers"))
-        privacy.append(manage)
-        updates = window.settings_pages["updates"]
-        # v3 only suppresses the web's duplicate controls for the exact local
-        # registration. Native actions always use their installed local owner.
-        updates.append(Gtk.Label(label="Amplifier on this Ubuntu computer", xalign=0))
-        updates.append(Gtk.Label(label=self.local_status, xalign=0, wrap=True))
-        if self.local.issue:
-            updates.append(Gtk.Label(label=self.local.issue, wrap=True, xalign=0))
-        updates.append(Gtk.Label(label="Update Amplifier prepares the service and this desktop app together. Ubuntu asks for administrator approval before replacing its package.", wrap=True, xalign=0))
-        if self.native_request is not None:
-            reopen = Gtk.Button(label="Reopen to finish update", sensitive=not self.local_busy and not self.setup_busy and not self.certificate_busy)
-            reopen.connect("clicked", lambda *_: self.reopen_native_update())
-            updates.append(reopen)
-        if self.setup_message:
-            updates.append(Gtk.Label(label=self.setup_message, wrap=True, xalign=0))
-        if self.maintenance_message:
-            updates.append(Gtk.Label(label=self.maintenance_message, wrap=True, xalign=0, selectable=True))
-        observed = (self.maintenance_result or {}).get("maintenance", {})
-        for part in observed.get("parts", []):
-            if isinstance(part, dict):
-                updates.append(Gtk.Label(label=f"{part.get('name') or part.get('id')}: {part.get('version') or part.get('current') or 'Not observed'}", wrap=True, xalign=0))
-        for label, action in [("Refresh status", "status"), ("Check for updates", "check"),
-                              ("Update Amplifier", "update"), ("Repair Amplifier…", "repair")]:
-            enabled = available and self.local_managed and not self.local_busy and not self.setup_busy
-            if action in {"check", "update"}:
-                enabled = enabled and self.local_ready
-            if action == "repair":
-                enabled = (bool(available or self.local.issue or self.local_managed) and self.setup.available()
-                           and not self.local_busy and not self.setup_busy)
-            if action != "status" and self.maintenance_needs_status:
-                enabled = False
-            button = Gtk.Button(label=label, sensitive=enabled)
-            button.connect("clicked", lambda _button, name=action: self.run_maintenance(name, window=window))
-            updates.append(button)
-        if (available or self.local.issue or self.local_managed) and not self.setup.available():
-            updates.append(Gtk.Label(label="Install the complete Amplifier Ubuntu package to repair the local service. Saved computers remain available.", wrap=True, xalign=0))
-
     def make_default(self, ident):
         if ident in self.registry.items and ident not in self.forgetting:
             self.registry.preferred = ident
             self.registry.save()
-            self.rebuild_computers()
-
-    def change_startup(self, button):
-        try:
-            self.startup.set(button.get_active())
-        except (ValueError, OSError) as error:
-            self.error(error)
             self.rebuild_computers()
 
     def text_form(self, title, fields, apply):

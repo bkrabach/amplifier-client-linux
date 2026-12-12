@@ -2,6 +2,7 @@
 from http.server import ThreadingHTTPServer
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -134,27 +135,17 @@ class NativeSetupTest(unittest.TestCase):
             self.assertFalse(button.get_sensitive())
             window.close()
 
-    @staticmethod
-    def computer_buttons(window):
-        buttons = []
-        child = window.settings_pages["computers"].get_first_child()
-        while child:
-            if isinstance(child, Gtk.Button):
-                buttons.append(child)
-            child = child.get_next_sibling()
-        return buttons
-
     def test_computers_local_https_opens_existing_certificate_approval(self):
         self.state["network"] = {"origin": "https://localhost:8941", "caFingerprint": "fixture-ca"}
         self.app.local = LocalService(self.installed)
         connection = self.app.register_local(self.state)
         window = self.app.settings("computers")
-        button = next(item for item in self.computer_buttons(window)
-                      if item.get_label() == "Set up secure connection…")
+        state = window.offline.snapshot()
+        self.assertTrue(state["localService"]["canSetupCertificate"])
         with patch("amplifier_desktop.certificate_setup.instructions", return_value="Exact local guide"), \
                 patch("amplifier_desktop.certificate_setup.approve", return_value={"ok": False, "status": "cancelled", "message": "Cancelled"}) as approval, \
                 patch.object(self.app, "_external") as browser, patch.object(self.app.local, "start") as start:
-            button.emit("clicked")
+            window.offline.perform("certificate-setup", {"revision": state["revision"]})
             approve, _ = self.certificate_controls(self.app.certificate_window)
             approve.emit("clicked")
             spin(lambda: not self.app.certificate_busy)
@@ -175,14 +166,21 @@ class NativeSetupTest(unittest.TestCase):
                 self.app.registry.items[connection.id] = connection
                 self.app.local = LocalService(self.installed if available else self.root / "absent")
                 window = self.app.settings("computers")
-                self.assertNotIn("Set up secure connection…",
-                                 [item.get_label() for item in self.computer_buttons(window)])
+                self.assertFalse(window.offline.snapshot()["localService"]["canSetupCertificate"])
 
     def test_first_run_calls_real_bootstrap_observes_registers_and_opens_workspace(self):
         self.app.activate()
         self.assertTrue(self.app.workspaces[-1].get_visible())
-        self.assertEqual(self.app.workspaces[-1].settings_pages["computers"].get_first_child().get_label(), "Install Amplifier")
-        self.app.workspaces[-1].settings_pages["computers"].get_first_child().emit("clicked")
+        self.assertEqual(self.app.workspaces[-1].offline.snapshot()["localService"]["setupLabel"], "Install Amplifier")
+        window = self.app.workspaces[-1]
+        view = window.offline.view
+        spin(lambda: not view.is_loading() and js(view, "document.body.innerText.includes('Install Amplifier')"))
+        view.grab_focus()
+        js(view, "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Install Amplifier').focus();true")
+        from gi.repository import GdkX11
+        xid = str(GdkX11.X11Surface.get_xid(window.get_surface()))
+        subprocess.run(["xdotool", "windowfocus", xid, "key", "Return"], check=True)
+        spin(lambda: self.app.setup_busy or bool(self.app.registry.items))
         spin(lambda: not self.app.setup_busy and len(self.app.workspaces) == 1)
         window = self.app.workspaces[0]
         spin(lambda: window.view.get_title() == "Workspace fixture")
@@ -224,7 +222,7 @@ class NativeSetupTest(unittest.TestCase):
             run.assert_called_once()
         self.assertEqual(self.app.registry.items, {})
         self.assertIsNone(self.app.startup.enabled())
-        self.assertEqual(self.app.workspaces[-1].settings_pages["computers"].get_first_child().get_label(), "Check setup")
+        self.assertEqual(self.app.workspaces[-1].offline.snapshot()["localService"]["setupLabel"], "Check setup")
 
     def test_wrong_installed_binding_never_opens_or_saves(self):
         result = {**self.state, "home": str(self.installed / "unexpected")}
@@ -365,12 +363,13 @@ class NativeSetupTest(unittest.TestCase):
                 patch.object(self.app.setup, "run") as setup:
             self.app.activate_action("settings", None)
             self.assertTrue(self.app.workspaces[-1].get_visible())
-            self.assertEqual(set(self.app.workspaces[-1].settings_pages), set(SETTINGS_GROUPS))
+            view = self.app.workspaces[-1].offline.view
+            spin(lambda: not view.is_loading() and js(view, "!!document.querySelector('[data-native-settings-offline]')"))
+            spin(lambda: js(view, "document.body.innerText.includes('this Ubuntu computer')"))
             for group in SETTINGS_GROUPS:
                 self.app.settings(group)
-                self.assertEqual(self.app.workspaces[-1].settings_stack.get_visible_child_name(), group)
-                self.assertIn("Preferences for this Ubuntu app are available here",
-                              self.app.workspaces[-1].settings_scope.get_text())
+                self.assertEqual(self.app.workspaces[-1].settings_group, group)
+                self.assertIs(self.app.workspaces[-1].offline.view, view)
                 self.assertFalse(self.app.workspaces[-1].reconnect.get_visible())
             observe.assert_not_called()
             start.assert_not_called()
@@ -407,21 +406,15 @@ class NativeSetupTest(unittest.TestCase):
         self.app.local_state = "stopped"
         self.launcher.write_text("broken launcher")
         self.app.settings("updates")
+        adapter = self.app.workspaces[-1].offline
+        state = adapter.snapshot()
         self.assertIn("changed", self.app.local.issue)
-        page = self.app.workspaces[-1].settings_pages["updates"]
-        buttons = []
-        child = page.get_first_child()
-        while child:
-            if hasattr(child, "get_label"):
-                buttons.append(child)
-            child = child.get_next_sibling()
-        repair = next(button for button in buttons if button.get_label() == "Repair Amplifier…")
-        self.assertTrue(repair.get_sensitive())
+        self.assertTrue(state["localService"]["canRepair"])
         unknown = {"schemaVersion": 1, "ok": False, "status": "unknown", "message": "Keep the original repair for inspection."}
         with patch("amplifier_desktop.ui.choose", side_effect=lambda _p, _t, _d, _a, answer: answer(True)), \
                 patch.object(self.app.setup, "run", return_value=unknown) as run, \
                 patch.object(self.app.local, "start") as start:
-            repair.emit("clicked")
+            adapter.perform("repair", {"revision": state["revision"]})
             spin(lambda: not self.app.setup_busy)
             run.assert_called_once_with(make_private=False, repair=True, home=self.state["home"], no_start=True)
 
@@ -492,7 +485,7 @@ class NativeSetupTest(unittest.TestCase):
                 command.assert_called_once_with("update", request_id="d" * 32)
             self.assertEqual(self.app.maintenance_result, result)
             self.assertEqual(self.app.maintenance_message, result["message"])
-            self.assertEqual(self.app.workspaces[-1].settings_stack.get_visible_child_name(), "updates")
+            self.assertEqual(self.app.workspaces[-1].settings_group, "updates")
             self.assertTrue(self.app.maintenance_needs_status)
             with patch.object(self.local, "maintenance", return_value={"ok": False, "service": "unavailable", "message": "Not confirmed"}):
                 self.app.run_maintenance("status")
@@ -548,14 +541,8 @@ class NativeSetupTest(unittest.TestCase):
             with patch.object(self.local, "maintenance", return_value=result):
                 self.app.run_maintenance("status")
                 spin(lambda: not self.app.local_busy)
-            page = self.app.workspaces[-1].settings_pages["updates"]
-            text = []
-            child = page.get_first_child()
-            while child:
-                if hasattr(child, "get_label"):
-                    text.append(child.get_label())
-                child = child.get_next_sibling()
-            self.assertIn("Service: " + version, text)
+            state = self.app.workspaces[-1].offline.snapshot()
+            self.assertIn("Service: " + version, state["updates"]["summary"])
 
     def restart_window(self):
         binding = LocalService.binding(self.state)
