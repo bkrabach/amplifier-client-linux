@@ -4,8 +4,8 @@ import shutil
 import subprocess
 import unittest
 from amplifier_desktop.window_presentation import (
-    SETTINGS_GROUPS, launch_cancel, launch_delivery, launch_document, launch_script,
-    scripts, settings_url, validate,
+    SETTINGS_GROUPS, focus_wrap_script, launch_cancel, launch_delivery, launch_document,
+    launch_script, scripts, settings_url, validate,
 )
 
 
@@ -204,6 +204,57 @@ assert.equal(realm({address:origin+'/login'}).launch, undefined);
  context.launchQueue.setConsumer(()=>deliveries++);assert.equal(deliveries,1);
 }
 '''.replace("SOURCE", json.dumps(launch_script("https://computer.example:8941")))
+        result = subprocess.run([shutil.which("node"), "--input-type=module"], input=program,
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is needed for the actual focus-wrap checks")
+    def test_actual_focus_wrap_enters_at_the_edge_without_moving_page_focus(self):
+        program = r'''
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+const [forward, backward] = SOURCES;
+function element(name, {tabindex, editable=false, refuses=false, tab=0}={}) {
+  return {name, isContentEditable: editable,
+    tabIndex: tabindex ?? (editable ? -1 : tab),
+    hasAttribute: key => key === 'tabindex' && tabindex !== undefined};
+}
+function run(source, elements, focused='body') {
+  const body = element('body'), documentElement = element('html'), moves = [];
+  const document = {body, documentElement, querySelectorAll: () => elements};
+  const roots = {body, html: documentElement, none: null};
+  document.activeElement = focused in roots ? roots[focused] : focused;
+  for (const item of elements) item.focus = options => {
+    moves.push([item.name, options.focusVisible]);
+    // The engine refuses hidden, disabled, inert and modal-blocked elements.
+    if (!item.refuses) document.activeElement = item;
+  };
+  const moved = vm.runInContext(source, vm.createContext({document}));
+  return {moved, active: document.activeElement?.name, moves};
+}
+const page = () => {
+  const items = [element('hidden'), element('first'), element('skipped', {tabindex:-1}),
+    element('composer', {editable:true}), element('disabled')];
+  items[0].refuses = items[4].refuses = true;
+  return items;
+};
+for (const focused of ['body', 'html', 'none']) {
+  assert.equal(run(forward, page(), focused).active, 'first', focused);
+  assert.equal(run(backward, page(), focused).active, 'composer', focused);
+}
+assert.deepEqual(run(forward, page()).moves, [['hidden', true], ['first', true]]);
+// A retained page element keeps focus in both directions.
+for (const source of [forward, backward]) {
+  const kept = run(source, page(), element('kept'));
+  assert.deepEqual([kept.moved, kept.active, kept.moves], [false, 'kept', []]);
+}
+// Positive tabindex precedes document order, as in sequential navigation.
+const ordered = () => [element('plain'), element('second', {tabindex:2}), element('one', {tabindex:1})];
+assert.equal(run(forward, ordered()).active, 'one');
+assert.equal(run(backward, ordered()).active, 'plain');
+assert.equal(run(forward, [element('editor', {editable:true, tabindex:-1})]).moved, false);
+assert.equal(run(backward, []).moved, false);
+'''.replace("SOURCES", json.dumps([focus_wrap_script(False), focus_wrap_script(True)]))
         result = subprocess.run([shutil.which("node"), "--input-type=module"], input=program,
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

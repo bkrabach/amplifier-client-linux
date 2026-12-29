@@ -46,6 +46,19 @@ def choose(parent, title, detail, accept, callback):
     dialog.choose(parent, None, done)
 
 
+def skip_editing_helper(view):
+    """Keep WebKitGTK's hidden key-binding GtkTextView out of the Tab chain.
+
+    Tabbing past the page's last element otherwise traps keyboard focus in it.
+    It only translates forwarded editing keys and never needs focus itself.
+    """
+    child = view.get_first_child()
+    while child is not None:
+        if isinstance(child, Gtk.TextView):
+            child.set_can_focus(False)
+        child = child.get_next_sibling()
+
+
 class Workspace(Gtk.ApplicationWindow):
     def __init__(self, application, connection: Connection | None = None, *, related_view=None):
         super().__init__(application=application, default_width=1180, default_height=800)
@@ -215,6 +228,7 @@ class Workspace(Gtk.ApplicationWindow):
         if self.offline is None:
             view = WebKit.WebView(network_session=WebKit.NetworkSession.new_ephemeral(),
                                   user_content_manager=WebKit.UserContentManager(), vexpand=True)
+            skip_editing_helper(view)
             self.offline = native_settings.Settings(self, view)
             # No browsing or new windows from the bundled entry.
             view.connect("decide-policy", self.offline_policy)
@@ -293,6 +307,23 @@ class Workspace(Gtk.ApplicationWindow):
             else:
                 self.active.settings.changed()
 
+    def do_focus(self, direction):
+        """Finish a native Tab move that ends on the shown web view.
+
+        Tabbing past a page edge leaves BODY focused in WebKitGTK, and GTK
+        wrapping back to the same view does not select a page element.
+        """
+        # Not super(): PyGObject would rebind the vfunc to this class and recurse.
+        moved = Gtk.ApplicationWindow.do_focus(self, direction)
+        if direction in (Gtk.DirectionType.TAB_FORWARD, Gtk.DirectionType.TAB_BACKWARD):
+            view = self.offline.view if self.offline_settings and self.offline else self.view
+            # A loading page owns its initial focus; GTK also moves it on first show.
+            if (view is not None and self.get_focus() is view and view.is_visible()
+                    and view.is_sensitive() and view.get_realized() and not view.is_loading()):
+                view.evaluate_javascript(wire.focus_wrap_script(direction == Gtk.DirectionType.TAB_BACKWARD),
+                                         -1, wire.WORLD, None, None, None)
+        return moved
+
     def closing(self, _window):
         self.owner.cancel_native_reopen()
         if self in self.owner.workspaces:
@@ -338,6 +369,7 @@ class WorkspacePage(Gtk.Box):
         self.view.get_user_content_manager().add_script(WebKit.UserScript.new(
             maintenance.view_script(self.view_id, connection.origin),
             WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserScriptInjectionTime.START, None, None))
+        skip_editing_helper(self.view)
         self.view.set_hexpand(True)
         self.view.set_vexpand(True)
         settings = self.view.get_settings()

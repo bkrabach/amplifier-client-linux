@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+Tab past the last control of the workspace no longer traps the keyboard. Tab and
+Shift+Tab wrap directly between the last and first controls, without an extra key
+press that appears to do nothing.
+
 ## 0.1.2
 
 The minimize, maximize and close buttons stay visible when the web workspace and
