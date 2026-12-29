@@ -133,6 +133,30 @@ def scripts(origin):
     return page, isolated
 
 
+def focus_wrap_script(backward):
+    """Focus the first (or last) Tab stop, only when no page element has focus.
+
+    Fixed DOM-only source for the isolated world; it reports nothing to the app.
+    The engine refuses hidden, disabled and inert elements, so take the first
+    candidate that actually receives focus.
+    """
+    return r'''(() => {
+      const current = document.activeElement;
+      if (current && current !== document.body && current !== document.documentElement) return false;
+      // Editing hosts are Tab stops although they report tabIndex -1.
+      const order = el => el.isContentEditable && !el.hasAttribute('tabindex') ? 0 : el.tabIndex;
+      const stops = [...document.querySelectorAll('a[href],area[href],button,input,select,textarea,'
+          + 'summary,iframe,audio[controls],video[controls],[contenteditable],[tabindex]')]
+        .filter(el => order(el) >= 0)
+        .sort((a, b) => (order(a) || Number.MAX_SAFE_INTEGER) - (order(b) || Number.MAX_SAFE_INTEGER));
+      if (BACKWARD) stops.reverse();
+      return stops.some(el => {
+        el.focus({focusVisible: true});
+        return document.activeElement === el;
+      });
+    })()'''.replace("BACKWARD", "true" if backward else "false")
+
+
 def _origin(value):
     if (not isinstance(value, str) or len(value) > 2048
             or re.search(r"[\x00-\x20\x7f]", value)):

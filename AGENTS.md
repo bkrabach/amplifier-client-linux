@@ -15,7 +15,9 @@ operations with process or systemctl commands.
 The narrow shared window-presentation adapter is allowed: header geometry,
 opening the native computer menu, and version-3 visible Settings-group/local-maintenance reports.
 Its isolated main-frame boundary must not expose credentials, service operations
-or the saved connection list. Native Settings uses the separate fixed URL-only
+or the saved connection list. Its world also runs one fixed focus script after a
+native Tab move lands on a web view: it focuses the first or last Tab stop only
+when no page element has focus, and reports nothing. Native Settings uses the separate fixed URL-only
 LaunchQueue path into the current retained document. Only the separate, top-frame amplifierSettings v1 adapter supplies the shared
 forms with bounded presentation values and specific actions. Keep their native
 owners, active document and installation checks.

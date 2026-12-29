@@ -17,6 +17,7 @@ from unittest.mock import Mock, patch
 
 from amplifier_desktop.connections import Connection
 from amplifier_desktop.ui import Amplifier, Workspace, WorkspacePage, Gio, GLib, Gtk, WebKit
+from amplifier_desktop.window_presentation import focus_wrap_script
 
 
 HTML = b'''<!doctype html><title>Workspace fixture</title>
@@ -768,6 +769,90 @@ class NativeWorkspaceTest(unittest.TestCase):
         self.assertEqual(window.view.get_zoom_level(), 2.0)
         subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+0"], check=True)
         spin(lambda: window.view.get_zoom_level() == 1.0)
+
+    def test_real_tab_and_shift_tab_wrap_without_stopping_on_body(self):
+        window = self.window()
+        window_id = subprocess.check_output(["xdotool", "search", "--name", "^Fixture — Workspace fixture$"], text=True).splitlines()[-1]
+        subprocess.run(["xdotool", "windowfocus", window_id], check=True)
+        spin(lambda: window.is_active())
+        first, last = "name", "readClipboard"
+        focused = "document.hasFocus() ? document.activeElement.id : null"
+
+        def press(key, done):
+            subprocess.run(["xdotool", "key", "--clearmodifiers", key], check=True)
+            spin(done)
+
+        def reaches(key, ident):
+            press(key, lambda: js(window.view, focused) == ident)
+
+        def start_at(ident):
+            window.view.grab_focus()
+            js(window.view, f"document.getElementById('{ident}').focus();true")
+            spin(lambda: js(window.view, focused) == ident)
+
+        # The fallback header's menus are real stops between the page edges.
+        self.assertTrue(window.header.titlebar.get_visible())
+        for key, start, end in [("Tab", last, first), ("shift+Tab", first, last)]:
+            start_at(start)
+            press(key, lambda: window.get_focus() is not window.view)
+            for _ in range(4):
+                if window.get_focus() is window.view:
+                    break
+                native = window.get_focus()
+                self.assertTrue(native.is_ancestor(window.header.titlebar), native)
+                press(key, lambda: window.get_focus() is not native)
+            spin(lambda: js(window.view, focused) == end)
+
+        # With the web header, one key press crosses the document edge.
+        self.settings_page(window)
+        spin(lambda: not window.header.titlebar.get_visible())
+        js(window.view, """window.stops=[];
+          addEventListener('focusin',e=>stops.push(e.target.id||e.target.tagName));true""")
+        for _ in range(2):  # A repeated wrap stays usable, so focus was not trapped.
+            start_at(last)
+            reaches("Tab", first)
+            self.assertIs(window.get_focus(), window.view)
+            reaches("shift+Tab", last)
+            self.assertIs(window.get_focus(), window.view)
+            reaches("Tab", first)
+        self.assertNotIn("BODY", js(window.view, "stops"))
+        # Retained page focus is never moved by another native Tab move.
+        js(window.view, "draft.focus();true")
+        window.child_focus(Gtk.DirectionType.TAB_FORWARD)  # WebKitGTK's entry point.
+        self.assertEqual(js(window.view, focused), "draft")
+        # The unfocusable helper still translates the engine's editing keys.
+        js(window.view, "draft.value='editing keys';draft.setSelectionRange(12,12);true")
+        press("BackSpace", lambda: js(window.view, "draft.value") == "editing key")
+        press("ctrl+a", lambda: js(window.view, "draft.selectionEnd-draft.selectionStart") == 11)
+        press("Delete", lambda: js(window.view, "draft.value") == "")
+
+    def test_real_tab_does_not_trap_focus_in_offline_settings(self):
+        window = self.window()
+        window_id = subprocess.check_output(["xdotool", "search", "--name", "^Fixture — Workspace fixture$"], text=True).splitlines()[-1]
+        subprocess.run(["xdotool", "windowfocus", window_id], check=True)
+        spin(lambda: window.is_active())
+        window.show_offline_settings("general")
+        offline = window.offline.view
+        spin(lambda: not offline.is_loading() and js(offline, "!!document.querySelector('button')"))
+        offline.grab_focus()
+        # Start on the bundled page's last Tab stop, then cross its edge.
+        js(offline, "document.activeElement?.blur();true")
+        self.assertTrue(js(offline, focus_wrap_script(True)))
+        subprocess.run(["xdotool", "key", "--clearmodifiers", "Tab"], check=True)
+        spin(lambda: window.get_focus() is not offline)
+        # Native buttons are real stops; the wrap then returns to the first page stop.
+        for _ in range(8):
+            native = window.get_focus()
+            if native is offline:
+                break
+            self.assertNotIsInstance(native, Gtk.TextView)
+            subprocess.run(["xdotool", "key", "--clearmodifiers", "Tab"], check=True)
+            spin(lambda: window.get_focus() is not native)
+        self.assertIs(window.get_focus(), offline)
+        spin(lambda: js(offline, "document.hasFocus() && document.activeElement !== document.body"))
+        js(offline, "window.landed=document.activeElement;landed.blur();true")
+        self.assertTrue(js(offline, focus_wrap_script(False)))
+        self.assertTrue(js(offline, "document.activeElement === landed"))
 
     def test_sign_in_persists_across_two_actual_viewer_processes(self):
         folder = self.root / "cookie-process"

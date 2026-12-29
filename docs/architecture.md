@@ -250,6 +250,18 @@ clear the old revision and drag regions. Messages from inactive pages, old
 revisions or unbound origins have no effect. Invalid current geometry restores
 the native titlebar. Older hosts and failed pages keep that usable fallback.
 
+WebKitGTK parents a hidden `GtkTextView` inside each web view to translate editing
+keys. GTK's Tab chain enters it after the page's last element and cannot leave, so
+each view makes that helper unfocusable; editing keys are still forwarded to it.
+WebKitGTK also clears page focus to `BODY` when Tab or Shift+Tab leaves the
+document, and GTK wrapping back to the same view does not select an element. After
+a native Tab move ends on the shown, loaded web view, including the offline
+Settings view, the window runs one fixed script in that isolated world. It focuses
+the first (Tab) or last (Shift+Tab) Tab stop only when no page element has focus,
+so retained focus is never moved. It returns nothing to the app. This lives in the
+native window because a normal browser must still let Tab leave the page for
+browser controls.
+
 The supported web header replaces the titlebar row after a valid layout. GTK's
 window controls overlay the reserved area; only validated empty header regions
 can begin native movement or maximize. Page and native controls never share an
